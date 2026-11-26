@@ -1228,3 +1228,31 @@ button.cite:hover {
   width: 12px;
   height: 12px;
 }
+
+.answer__label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+
+.answer__label--general_knowledge {
+  color: var(--warn);
+}
+
+.answer__label--needs_clarification {
+  color: var(--muted);
+}
+
+.notice--support {
+  background: var(--accent-soft);
+}
+
+.notice--support > svg {
+  color: var(--accent);
+}
+
+.doc__note {
+  font-size: 0.8rem;
+  color: var(--muted);
+}

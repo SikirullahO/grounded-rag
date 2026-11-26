@@ -15,7 +15,7 @@ test("server error messages are surfaced", async () => {
       status: 429,
     }),
   );
-  await expect(api.ask("q", [])).rejects.toMatchObject({
+  await expect(api.ask("q", null)).rejects.toMatchObject({
     message: "Daily limit reached.",
     status: 429,
     code: "quota_exceeded",
@@ -34,14 +34,21 @@ test("non-JSON error bodies fall back to the status code", async () => {
   await expect(api.session()).rejects.toMatchObject({ message: "Request failed (502).", status: 502 });
 });
 
-test("questions are posted as JSON with history", async () => {
+test("questions are posted as JSON with the conversation id", async () => {
   const fetchMock = mockFetch(new Response(JSON.stringify({ status: "answered" }), { status: 200 }));
-  await api.ask("What is a Job?", [{ role: "user", content: "hi" }]);
+  await api.ask("What is a Job?", "conv-1");
   const [url, init] = fetchMock.mock.calls[0];
   expect(url).toBe("/api/chat");
   expect(init?.method).toBe("POST");
-  expect(JSON.parse(init?.body as string)).toEqual({
-    question: "What is a Job?",
-    history: [{ role: "user", content: "hi" }],
-  });
+  expect(JSON.parse(init?.body as string)).toEqual({ question: "What is a Job?", conversation_id: "conv-1" });
+});
+
+test("conversation and reprocess endpoints use the expected routes", async () => {
+  const fetchMock = mockFetch(new Response("[]", { status: 200 }));
+  await api.conversations();
+  expect(fetchMock.mock.calls[0][0]).toBe("/api/conversations");
+  fetchMock.mockResolvedValue(new Response("{}", { status: 200 }));
+  await api.reprocessDocument("d1");
+  expect(fetchMock.mock.calls[1][0]).toBe("/api/documents/d1/reprocess");
+  expect(fetchMock.mock.calls[1][1]?.method).toBe("POST");
 });

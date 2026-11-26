@@ -74,64 +74,91 @@ export function AnswerView({ response, question }: { response: ChatResponse; que
     );
   };
 
-  if (response.status !== "answered") {
-    const refused = response.status === "refused";
+  if (response.status === "support") {
     return (
-      <div className={`notice notice--${refused ? "refused" : "insufficient"}`} role="status">
+      <div className="notice notice--support" role="status">
         <AlertIcon size={18} />
         <div>
-          <p className="notice__title">{refused ? "Request declined" : "Not enough evidence"}</p>
+          <p className="notice__title">You're not alone</p>
           <p>{response.answer}</p>
-          {!refused && (
-            <p className="notice__hint">
-              Searched {response.retrieved_count} passage{response.retrieved_count === 1 ? "" : "s"}. Try
-              rephrasing, or upload a document that covers this topic.
-            </p>
-          )}
         </div>
       </div>
     );
   }
 
+  if (response.status === "refused" || response.status === "insufficient_evidence") {
+    const refused = response.status === "refused";
+    return (
+      <div className={`notice notice--${refused ? "refused" : "insufficient"}`} role="status">
+        <AlertIcon size={18} />
+        <div>
+          <p className="notice__title">{refused ? "Request declined" : "Not in your documents"}</p>
+          <p>{response.answer}</p>
+          {!refused && (
+            <p className="notice__hint">
+              This looks like a question about your own documents, so it isn't answered from general knowledge.
+              Try rephrasing, or upload a document that covers it.
+            </p>
+          )}
+          {response.warnings.map((warning) => (
+            <p key={warning} className="notice__hint">
+              {warning}
+            </p>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  const fromDocuments = response.status === "answered";
   const rewritten =
     question && response.search_query && response.search_query.trim() !== question.trim()
       ? response.search_query
       : null;
+  const label = fromDocuments
+    ? "From your documents"
+    : response.status === "general_knowledge"
+      ? "General knowledge · not from your documents"
+      : "Clarifying question";
 
   return (
     <div className="answer">
+      <p className={`answer__label answer__label--${response.status}`}>{label}</p>
       <Markdown text={response.answer} citationIds={citationIds} onCitation={showSource} />
       {response.warnings.map((warning) => (
         <p key={warning} className="answer__warning" role="note">
           <AlertIcon size={15} /> {warning}
         </p>
       ))}
-      <div className="answer__sources">
-        {response.citations.length > 0 ? (
-          <>
-            <p className="answer__sources-title">
-              Sources <span className="muted">({response.citations.length})</span>
-            </p>
-            <ol className="sources" aria-label="Sources">
-              {response.citations.map((citation) => (
-                <SourceCard
-                  key={citation.id}
-                  citation={citation}
-                  open={openId === citation.id}
-                  onToggle={() => setOpenId(openId === citation.id ? null : citation.id)}
-                />
-              ))}
-            </ol>
-          </>
-        ) : (
-          <p className="muted small">No source details were returned for this answer.</p>
-        )}
-      </div>
+      {fromDocuments && (
+        <div className="answer__sources">
+          {response.citations.length > 0 ? (
+            <>
+              <p className="answer__sources-title">
+                Sources <span className="muted">({response.citations.length})</span>
+              </p>
+              <ol className="sources" aria-label="Sources">
+                {response.citations.map((citation) => (
+                  <SourceCard
+                    key={citation.id}
+                    citation={citation}
+                    open={openId === citation.id}
+                    onToggle={() => setOpenId(openId === citation.id ? null : citation.id)}
+                  />
+                ))}
+              </ol>
+            </>
+          ) : (
+            <p className="muted small">No source details were returned for this answer.</p>
+          )}
+        </div>
+      )}
       <div className="answer__footer">
         <CopyButton text={response.answer} />
         <span className="muted small">
-          {rewritten ? <>Searched for “{rewritten}” · </> : null}
-          {(response.latency_ms / 1000).toFixed(1)} s
+          {rewritten ? <>Searched for “{rewritten}”</> : null}
+          {rewritten && response.latency_ms ? " · " : null}
+          {response.latency_ms ? `${(response.latency_ms / 1000).toFixed(1)} s` : null}
         </span>
       </div>
     </div>

@@ -1,5 +1,4 @@
-import type { Limits } from "../api";
-import type { Conversation } from "../conversations";
+import type { ConversationSummary, Limits } from "../api";
 import { BrandMark, ChatIcon, CloseIcon, FilesIcon, PlusIcon, SidebarIcon, TrashIcon } from "./Icons";
 
 export type View = "chat" | "documents";
@@ -7,8 +6,8 @@ export type View = "chat" | "documents";
 interface Props {
   open: boolean;
   view: View;
-  conversations: Conversation[];
-  activeId: string;
+  conversations: ConversationSummary[];
+  activeId: string | null;
   documentCount: number;
   processingCount: number;
   limits: Limits;
@@ -35,7 +34,7 @@ export function Sidebar({
   onShowDocuments,
   onClose,
 }: Props) {
-  const recent = conversations.filter((c) => c.messages.length > 0).sort((a, b) => b.updatedAt - a.updatedAt);
+  const recent = conversations;
 
   return (
     <aside className={`sidebar${open ? " sidebar--open" : ""}`} aria-label="Navigation">
@@ -102,7 +101,7 @@ export function Sidebar({
             })}
           </ul>
         )}
-        <p className="sidebar__note">Chats are saved only in this browser.</p>
+        <p className="sidebar__note">Chats are saved to your workspace until it expires.</p>
       </div>
 
       <div className="sidebar__footer">

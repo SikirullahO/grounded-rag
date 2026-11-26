@@ -12,6 +12,9 @@ export interface DocumentInfo {
   chunk_count: number | null;
   shared: boolean;
   created_at: string;
+  pii_redactions: Record<string, number>;
+  withheld_chunks: number;
+  already_uploaded?: boolean;
 }
 
 export interface Limits {
@@ -40,7 +43,13 @@ export interface Citation {
   passage: string;
 }
 
-export type AnswerStatus = "answered" | "insufficient_evidence" | "refused";
+export type AnswerStatus =
+  | "answered"
+  | "general_knowledge"
+  | "needs_clarification"
+  | "insufficient_evidence"
+  | "refused"
+  | "support";
 
 export interface ChatResponse {
   status: AnswerStatus;
@@ -51,11 +60,41 @@ export interface ChatResponse {
   retrieved_count: number;
   latency_ms: number;
   cost_usd: number;
+  conversation_id?: string | null;
+  message_id?: number | null;
+  created_at?: string | null;
 }
 
-export interface HistoryTurn {
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+}
+
+export interface StoredMessage {
+  id: number;
   role: "user" | "assistant";
   content: string;
+  status: AnswerStatus | null;
+  citations: Citation[];
+  details: {
+    search_query?: string;
+    warnings?: string[];
+    retrieved_count?: number;
+    latency_ms?: number;
+    cost_usd?: number;
+  };
+  created_at: string;
+}
+
+export interface ConversationDetail {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  messages: StoredMessage[];
 }
 
 export class ApiError extends Error {
@@ -106,6 +145,25 @@ export const api = {
     return request<DocumentInfo>("/documents", { method: "POST", body: form });
   },
   deleteDocument: (id: string) => request<void>(`/documents/${id}`, { method: "DELETE" }),
-  ask: (question: string, history: HistoryTurn[]) =>
-    request<ChatResponse>("/chat", json({ question, history })),
+  reprocessDocument: (id: string) => request<DocumentInfo>(`/documents/${id}/reprocess`, { method: "POST" }),
+  ask: (question: string, conversationId: string | null) =>
+    request<ChatResponse>("/chat", json({ question, conversation_id: conversationId })),
+  conversations: () => request<ConversationSummary[]>("/conversations"),
+  conversation: (id: string) => request<ConversationDetail>(`/conversations/${id}`),
+  deleteConversation: (id: string) => request<void>(`/conversations/${id}`, { method: "DELETE" }),
 };
+
+export function toResponse(message: StoredMessage): ChatResponse {
+  return {
+    status: message.status ?? "answered",
+    answer: message.content,
+    citations: message.citations ?? [],
+    search_query: message.details?.search_query ?? "",
+    warnings: message.details?.warnings ?? [],
+    retrieved_count: message.details?.retrieved_count ?? 0,
+    latency_ms: message.details?.latency_ms ?? 0,
+    cost_usd: message.details?.cost_usd ?? 0,
+    message_id: message.id,
+    created_at: message.created_at,
+  };
+}

@@ -1,29 +1,85 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, ApiError, type SessionInfo } from "./api";
-import { ChatView } from "./components/ChatView";
+import { useCallback, useEffect, useState } from "react";
+import { api, ApiError, toResponse, type ConversationSummary, type SessionInfo } from "./api";
+import { ChatView, type ChatMessage } from "./components/ChatView";
 import { DocumentsView } from "./components/DocumentsView";
 import { BrandMark, MenuIcon, PlusIcon, SidebarIcon } from "./components/Icons";
 import { Sidebar, type View } from "./components/Sidebar";
-import { loadConversations, newConversation, saveConversations, type Conversation } from "./conversations";
 import { isProcessing, useDocuments } from "./useDocuments";
 
 const SLOW_START_MS = 3000;
 const MOBILE_QUERY = "(max-width: 900px)";
 const SIDEBAR_KEY = "grounded-rag:sidebar-open";
+const activeKey = (guestId: string) => `grounded-rag:active-conversation:${guestId}`;
 
 const isMobile = () => window.matchMedia?.(MOBILE_QUERY).matches ?? false;
 
+interface ActiveChat {
+  key: string;
+  id: string | null;
+  messages: ChatMessage[];
+  loading: boolean;
+  error: string | null;
+}
+
+const blankChat = (): ActiveChat => ({
+  key: crypto.randomUUID(),
+  id: null,
+  messages: [],
+  loading: false,
+  error: null,
+});
+
 function Workspace({ session, onRefreshSession }: { session: SessionInfo; onRefreshSession: () => void }) {
   const guestId = session.guest_id;
-  const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations(guestId));
-  const [active, setActive] = useState<Conversation>(() => newConversation());
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [active, setActive] = useState<ActiveChat>(blankChat);
   const [view, setView] = useState<View>("chat");
   const [sidebarOpen, setSidebarOpen] = useState(
     () => !isMobile() && localStorage.getItem(SIDEBAR_KEY) !== "false",
   );
   const docs = useDocuments(session.limits.max_upload_mb, onRefreshSession);
 
-  useEffect(() => saveConversations(guestId, conversations), [guestId, conversations]);
+  const refreshConversations = useCallback(async () => {
+    try {
+      setConversations(await api.conversations());
+    } catch {
+      // The list is refreshed again after the next answer.
+    }
+  }, []);
+
+  const openConversation = useCallback(
+    async (id: string) => {
+      setActive({ key: id, id, messages: [], loading: true, error: null });
+      try {
+        const detail = await api.conversation(id);
+        const messages: ChatMessage[] = detail.messages.map((m) =>
+          m.role === "user" ? { role: "user", text: m.content } : { role: "assistant", response: toResponse(m) },
+        );
+        setActive({ key: id, id, messages, loading: false, error: null });
+        localStorage.setItem(activeKey(guestId), id);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          localStorage.removeItem(activeKey(guestId));
+          setActive(blankChat());
+          return;
+        }
+        setActive({
+          key: id,
+          id,
+          messages: [],
+          loading: false,
+          error: err instanceof ApiError ? err.message : "Could not load the conversation.",
+        });
+      }
+    },
+    [guestId],
+  );
+
+  useEffect(() => {
+    void refreshConversations();
+    const remembered = localStorage.getItem(activeKey(guestId));
+    if (remembered) void openConversation(remembered);
+  }, [guestId, openConversation, refreshConversations]);
 
   useEffect(() => {
     if (!isMobile()) localStorage.setItem(SIDEBAR_KEY, String(sidebarOpen));
@@ -41,37 +97,36 @@ function Workspace({ session, onRefreshSession }: { session: SessionInfo; onRefr
     if (isMobile()) setSidebarOpen(false);
   };
 
-  const updateConversation = useCallback((id: string, update: (c: Conversation) => Conversation) => {
-    setActive((current) => (current.id === id ? update(current) : current));
-    setConversations((list) => {
-      const existing = list.find((c) => c.id === id);
-      if (existing) return list.map((c) => (c.id === id ? update(c) : c));
-      return [update(newConversationWithId(id)), ...list];
-    });
-  }, []);
-
-  // Keep the active conversation in sync with the stored list once it has messages.
-  const activeConversation = useMemo(
-    () => conversations.find((c) => c.id === active.id) ?? active,
-    [conversations, active],
-  );
-
   const startNewChat = () => {
-    setActive(newConversation());
+    localStorage.removeItem(activeKey(guestId));
+    setActive(blankChat());
     setView("chat");
     closeOnMobile();
   };
 
   const selectConversation = (id: string) => {
-    const found = conversations.find((c) => c.id === id);
-    if (found) setActive(found);
     setView("chat");
     closeOnMobile();
+    if (id !== active.id) void openConversation(id);
   };
 
-  const deleteConversation = (id: string) => {
-    setConversations((list) => list.filter((c) => c.id !== id));
-    if (id === active.id) setActive(newConversation());
+  const deleteConversation = async (id: string) => {
+    try {
+      await api.deleteConversation(id);
+    } catch {
+      // A failed delete leaves the conversation listed.
+    }
+    if (id === active.id) startNewChat();
+    void refreshConversations();
+  };
+
+  const onSaved = (id: string) => {
+    if (active.id !== id) {
+      setActive((current) => ({ ...current, id }));
+      localStorage.setItem(activeKey(guestId), id);
+    }
+    void refreshConversations();
+    onRefreshSession();
   };
 
   const showDocuments = () => {
@@ -79,7 +134,8 @@ function Workspace({ session, onRefreshSession }: { session: SessionInfo; onRefr
     closeOnMobile();
   };
 
-  const title = view === "documents" ? "Documents" : activeConversation.messages.length ? activeConversation.title : "New chat";
+  const activeTitle = conversations.find((c) => c.id === active.id)?.title;
+  const title = view === "documents" ? "Documents" : (activeTitle ?? "New chat");
 
   return (
     <div className={`app${sidebarOpen ? " app--sidebar-open" : ""}`}>
@@ -87,14 +143,14 @@ function Workspace({ session, onRefreshSession }: { session: SessionInfo; onRefr
         open={sidebarOpen}
         view={view}
         conversations={conversations}
-        activeId={activeConversation.id}
+        activeId={active.id}
         documentCount={docs.documents.length}
         processingCount={docs.documents.filter(isProcessing).length}
         limits={session.limits}
         expiresAt={session.expires_at}
         onNewChat={startNewChat}
         onSelect={selectConversation}
-        onDelete={deleteConversation}
+        onDelete={(id) => void deleteConversation(id)}
         onShowDocuments={showDocuments}
         onClose={() => setSidebarOpen(false)}
       />
@@ -134,21 +190,19 @@ function Workspace({ session, onRefreshSession }: { session: SessionInfo; onRefr
           <DocumentsView docs={docs} limits={session.limits} />
         ) : (
           <ChatView
-            key={activeConversation.id}
-            conversation={activeConversation}
-            onChange={updateConversation}
+            key={active.key}
+            conversationId={active.id}
+            initialMessages={active.messages}
+            loading={active.loading}
+            loadError={active.error}
+            onSaved={onSaved}
             docs={docs}
-            onAsked={onRefreshSession}
             onShowDocuments={showDocuments}
           />
         )}
       </div>
     </div>
   );
-}
-
-function newConversationWithId(id: string): Conversation {
-  return { ...newConversation(), id };
 }
 
 export default function App() {

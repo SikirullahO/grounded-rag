@@ -93,7 +93,7 @@ test("insufficient evidence is shown as a notice without sources", () => {
   render(
     <AnswerView response={{ ...base, status: "insufficient_evidence", answer: "Not enough information.", citations: [] }} />,
   );
-  expect(screen.getByText("Not enough evidence")).toBeTruthy();
+  expect(screen.getByText("Not in your documents")).toBeTruthy();
   expect(screen.queryByRole("list", { name: "Sources" })).toBeNull();
 });
 

@@ -9,6 +9,7 @@ export const TYPE_LABEL = "PDF, DOCX, HTML, Markdown or text";
 export interface UploadResult {
   uploaded: DocumentInfo[];
   errors: string[];
+  notes: string[];
 }
 
 export function isProcessing(doc: DocumentInfo): boolean {
@@ -42,7 +43,7 @@ export function useDocuments(maxUploadMb: number, onUploaded?: () => void) {
 
   const upload = useCallback(
     async (files: File[]): Promise<UploadResult> => {
-      const result: UploadResult = { uploaded: [], errors: [] };
+      const result: UploadResult = { uploaded: [], errors: [], notes: [] };
       if (!files.length) return result;
       setUploading(true);
       for (const file of files) {
@@ -51,7 +52,15 @@ export function useDocuments(maxUploadMb: number, onUploaded?: () => void) {
           continue;
         }
         try {
-          result.uploaded.push(await api.upload(file));
+          const doc = await api.upload(file);
+          result.uploaded.push(doc);
+          if (doc.already_uploaded) {
+            result.notes.push(
+              doc.status === "pending"
+                ? `${file.name} was uploaded before and failed; processing it again.`
+                : `${file.name} is already uploaded as "${doc.title || doc.filename}".`,
+            );
+          }
         } catch (err) {
           result.errors.push(`${file.name}: ${err instanceof ApiError ? err.message : "upload failed."}`);
         }
@@ -77,7 +86,20 @@ export function useDocuments(maxUploadMb: number, onUploaded?: () => void) {
     [refresh],
   );
 
-  return { documents, loadError, uploading, upload, remove, refresh };
+  const reprocess = useCallback(
+    async (id: string): Promise<string | null> => {
+      try {
+        await api.reprocessDocument(id);
+        await refresh();
+        return null;
+      } catch (err) {
+        return err instanceof ApiError ? err.message : "Could not reprocess the document.";
+      }
+    },
+    [refresh],
+  );
+
+  return { documents, loadError, uploading, upload, remove, reprocess, refresh };
 }
 
 export type DocumentsState = ReturnType<typeof useDocuments>;

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { DocumentInfo, Limits } from "../api";
 import { ACCEPTED_TYPES, TYPE_LABEL, type DocumentsState } from "../useDocuments";
-import { AlertIcon, FilesIcon, TrashIcon, UploadIcon } from "./Icons";
+import { AlertIcon, FilesIcon, RetryIcon, TrashIcon, UploadIcon } from "./Icons";
 
 const STATUS: Record<DocumentInfo["status"], string> = {
   pending: "Queued",
@@ -17,7 +17,31 @@ function describe(doc: DocumentInfo): string {
   return parts.join(" · ");
 }
 
-function DocumentRow({ doc, onDelete }: { doc: DocumentInfo; onDelete?: () => void }) {
+const PII_LABELS: Record<string, string> = {
+  payment_card: "card number",
+  us_ssn: "SSN",
+  iban: "IBAN",
+  secret: "API key or token",
+  private_key: "private key",
+  email: "email address",
+  phone: "phone number",
+};
+
+function redactionNote(doc: DocumentInfo): string | null {
+  const entries = Object.entries(doc.pii_redactions ?? {}).filter(([, n]) => n > 0);
+  if (!entries.length) return null;
+  const parts = entries.map(([kind, n]) => `${n} ${PII_LABELS[kind] ?? kind}${n === 1 ? "" : "s"}`);
+  return `Redacted before indexing: ${parts.join(", ")}.`;
+}
+
+interface RowProps {
+  doc: DocumentInfo;
+  onDelete?: () => void;
+  onReprocess?: () => void;
+}
+
+function DocumentRow({ doc, onDelete, onReprocess }: RowProps) {
+  const note = redactionNote(doc);
   return (
     <li className="doc">
       <FilesIcon size={20} className="doc__icon" />
@@ -27,11 +51,23 @@ function DocumentRow({ doc, onDelete }: { doc: DocumentInfo; onDelete?: () => vo
         </span>
         <span className="doc__meta">{describe(doc)}</span>
         {doc.status === "failed" && doc.error && <span className="doc__error">{doc.error}</span>}
+        {note && <span className="doc__note">{note}</span>}
+        {doc.withheld_chunks > 0 && (
+          <span className="doc__note">
+            {doc.withheld_chunks} passage{doc.withheld_chunks === 1 ? " was" : "s were"} withheld by the safety
+            policy and won't be used in answers.
+          </span>
+        )}
       </div>
       <span className={`badge badge--${doc.status}`}>
         {(doc.status === "pending" || doc.status === "processing") && <span className="spinner" aria-hidden="true" />}
         {STATUS[doc.status]}
       </span>
+      {onReprocess && doc.status === "failed" && (
+        <button type="button" className="icon-button" onClick={onReprocess} aria-label={`Reprocess ${doc.filename}`}>
+          <RetryIcon size={16} />
+        </button>
+      )}
       {onDelete && (
         <button type="button" className="icon-button" onClick={onDelete} aria-label={`Delete ${doc.filename}`}>
           <TrashIcon size={16} />
@@ -51,7 +87,13 @@ export function DocumentsView({ docs, limits }: { docs: DocumentsState; limits: 
   const upload = async (files: File[]) => {
     setMessages([]);
     const result = await docs.upload(files);
-    setMessages(result.errors);
+    setMessages([...result.errors, ...result.notes]);
+  };
+
+  const reprocess = async (doc: DocumentInfo) => {
+    setMessages([]);
+    const error = await docs.reprocess(doc.id);
+    if (error) setMessages([error]);
   };
 
   const remove = async (doc: DocumentInfo) => {
@@ -66,8 +108,9 @@ export function DocumentsView({ docs, limits }: { docs: DocumentsState; limits: 
         <header className="documents__header">
           <h1>Documents</h1>
           <p className="muted">
-            Questions are answered from your documents and the shared demo library. Uploaded files are private to
-            this browser's workspace and are deleted when it expires.
+            Questions are answered from your documents and the shared demo library. Uploaded files are stored
+            privately in your workspace (they stay after refreshes and restarts) and are deleted when it expires.
+            Card numbers, ID numbers and secrets are redacted before indexing.
           </p>
         </header>
 
@@ -132,7 +175,12 @@ export function DocumentsView({ docs, limits }: { docs: DocumentsState; limits: 
           ) : (
             <ul className="doc-list">
               {own.map((doc) => (
-                <DocumentRow key={doc.id} doc={doc} onDelete={() => void remove(doc)} />
+                <DocumentRow
+                  key={doc.id}
+                  doc={doc}
+                  onDelete={() => void remove(doc)}
+                  onReprocess={() => void reprocess(doc)}
+                />
               ))}
             </ul>
           )}
