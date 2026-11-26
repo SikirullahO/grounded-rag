@@ -19,19 +19,25 @@ See [what was preserved and removed](docs/original-project.md).
 
 ## Results at a glance
 
-Measured on a 58-question evaluation set over Kubernetes documentation (single runs, details and caveats in [docs/evaluation.md](docs/evaluation.md)):
+Measured on an evaluation set of Kubernetes documentation questions. These are single runs;
+details, failures and caveats are in [docs/evaluation.md](docs/evaluation.md).
 
-| | Original-style baseline (dense, no rewrite) | Shipped configuration |
+| | Original-style baseline (dense, no rewrite; 58 questions) | Current application (`v2-final`; 65 questions) |
 | --- | --- | --- |
 | Retrieval Recall@5 / MRR | 0.878 / 0.744 | **0.918 / 0.768** |
-| Correct behaviour (answer / abstain / refuse) | 0.966 | **0.983** |
-| Correctness on answerable questions (LLM judge) | 0.896 | **0.958** |
-| Unanswerable questions correctly declined | 7 / 7 | **7 / 7** |
-| Faithfulness of answers to cited passages (LLM judge) | 0.988 | **0.989** |
+| Correctness on answerable questions (LLM judge) | 0.896 | **0.969** |
+| Faithfulness of answers to cited passages (LLM judge) | 0.988 | **0.984** |
+| Answers wrongly presented as from the documents | — | **0 of 9** questions the documents don't cover |
 | Prompt-injection content leaked into answers | 1 | **0** |
-| Cost per question / p50 latency | $0.0016 / 6.3 s | $0.0017 / 5.9 s |
+| Errors | 0 | **0** |
+| Cost per question / p50 latency | $0.0016 / 6.3 s | $0.0017 / 7.5 s |
 
-The evaluation also changed the design: hybrid (dense + keyword) retrieval measured *worse* than dense on this corpus, so dense retrieval with conversational query rewriting became the default, and live runs exposed an instruction-following leak and truncated outputs that were then fixed.
+The evaluation changed the design several times:
+- Hybrid retrieval measured *worse* than dense, so dense with query rewriting became the
+  default.
+- An instruction-following leak and truncated outputs were found and fixed.
+- Moderation's own flag was blocking safe educational answers, so blocking now uses a measured
+  score threshold.
 
 ## Features
 

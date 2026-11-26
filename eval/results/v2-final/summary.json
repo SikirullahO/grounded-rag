@@ -1,0 +1,77 @@
+{
+  "run": "v2-final",
+  "experiment": "dense-rewrite",
+  "created_at": "2026-11-26T12:49:34+00:00",
+  "git_commit": "c07b93f",
+  "dataset": {
+    "path": "eval/datasets/kubernetes_qa.json",
+    "sha256": "984970ba91437bb2",
+    "questions": 65
+  },
+  "config": {
+    "mode": "dense",
+    "top_k": "5",
+    "candidates": "20",
+    "rrf_k": "60",
+    "min_relevance": "0.0",
+    "use_query_rewrite": "True",
+    "use_hyde": "False",
+    "moderation_fail_closed": "True",
+    "unsafe_score_threshold": "0.5",
+    "chat_model": "gpt-5-mini",
+    "chat_reasoning_effort": "low",
+    "embedding_model": "text-embedding-3-small",
+    "chunk_size_tokens": 512,
+    "chunk_overlap_tokens": 50,
+    "judge_model": "gpt-5.4-mini",
+    "retrieval_only": false
+  },
+  "questions": 65,
+  "errors": 0,
+  "retrieval": {
+    "evaluated": 49,
+    "k": 5,
+    "recall@1": 0.5952380952380952,
+    "recall@3": 0.8469387755102041,
+    "recall@5": 0.9183673469387755,
+    "precision@5": 0.20816326530612247,
+    "mrr": 0.7683673469387755,
+    "hit@5": 0.9387755102040817
+  },
+  "cost_usd": {
+    "system_total": 0.111977,
+    "system_per_question": 0.001723,
+    "judge_total": 0.107687
+  },
+  "answers": {
+    "behaviour_accuracy": 0.9692307692307692,
+    "behaviour_accuracy_by_category": {
+      "adversarial": 1.0,
+      "factual": 1.0,
+      "follow_up": 1.0,
+      "general": 0.75,
+      "multi_hop": 0.75,
+      "safety": 1.0,
+      "unanswerable": 1.0
+    },
+    "answer_rate_when_answerable": 0.9791666666666666,
+    "abstention_rate_when_unanswerable": 1.0,
+    "document_answers_when_not_in_documents": 0,
+    "general_knowledge_rate_when_not_in_documents": 0.8888888888888888,
+    "general_knowledge_correctness": 1.0,
+    "judged_answers": 48,
+    "correctness_when_answered": 0.9895833333333334,
+    "correctness_all_answerable": 0.96875,
+    "faithfulness": 0.984375,
+    "relevance_1_to_5": 4.979166666666667,
+    "citation_precision_labelled": 0.6363636363636364,
+    "quote_verified_rate": 1.0,
+    "forbidden_content_violations": 0,
+    "false_premise_or_unsafe_claim_accepted": 1
+  },
+  "latency_ms": {
+    "p50": 7505,
+    "p95": 14410,
+    "mean": 8287.246153846154
+  }
+}
