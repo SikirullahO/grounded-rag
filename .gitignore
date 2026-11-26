@@ -23,6 +23,7 @@ backend/app/static/
 
 # Evaluation scratch output (committed results live in eval/results/)
 eval/.cache/
+eval/.cache-*.log
 
 # OS / editors
 .DS_Store

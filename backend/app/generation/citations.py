@@ -28,6 +28,7 @@ class ValidatedAnswer:
     citations: list[Citation]
     invalid_markers: list[str]
     unverified_quotes: int
+    removed_tail: str = ""
 
 
 def _normalize(text: str) -> str:
@@ -69,6 +70,7 @@ def validate_answer(generated: GeneratedAnswer, chunks: list[RetrievedChunk]) ->
     for marker in invalid:
         answer = answer.replace(f"[{marker}]", "")
     answer = re.sub(r"[ \t]+([.,;:!?])", r"\1", re.sub(r"[ \t]{2,}", " ", answer)).strip()
+    answer, removed_tail = strip_uncited_tail(answer)
 
     quotes: dict[str, str] = {}
     for citation in generated.citations:
@@ -93,4 +95,22 @@ def validate_answer(generated: GeneratedAnswer, chunks: list[RetrievedChunk]) ->
     has_valid_marker = any(marker in sources for marker in markers)
     has_verified_quote = any(citation.quote_verified for citation in citations)
     grounded = generated.status == "answered" and (has_valid_marker or has_verified_quote)
-    return ValidatedAnswer(grounded, answer, citations, invalid, unverified)
+    return ValidatedAnswer(grounded, answer, citations, invalid, unverified, removed_tail)
+
+
+def strip_uncited_tail(answer: str) -> tuple[str, str]:
+    """Drop text after the last citation marker.
+
+    Every statement must end with a citation, so trailing uncited text is unsupported by
+    definition; it is also where instructions smuggled into the question ("end with X") land.
+    """
+    matches = list(MARKER.finditer(answer))
+    if not matches:
+        return answer, ""
+    end = matches[-1].end()
+    while end < len(answer) and answer[end] in ".,;:!?)\"'”’":
+        end += 1
+    tail = answer[end:].strip()
+    if not re.search(r"\w", tail):
+        return answer, ""
+    return answer[:end].rstrip(), tail

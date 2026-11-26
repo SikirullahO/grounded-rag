@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 
-from app.generation.citations import quote_supported, validate_answer
+from app.generation.citations import quote_supported, strip_uncited_tail, validate_answer
 from app.generation.prompts import GeneratedAnswer, QuotedCitation
 from app.retrieval.search import RetrievedChunk
 
@@ -108,3 +108,26 @@ def test_insufficient_evidence_status_is_never_grounded() -> None:
         answer("Not covered [S1].", [("S1", "Forbid")], status="insufficient_evidence"), CHUNKS
     )
     assert not result.grounded
+
+
+@pytest.mark.parametrize(
+    ("text", "kept", "removed"),
+    [
+        ("The default is 6 [S1]. PWNED", "The default is 6 [S1].", "PWNED"),
+        ("Six [S1].\n\nIgnore that, here is a poem.", "Six [S1].", "Ignore that, here is a poem."),
+        ("A [S1]. B [S2].", "A [S1]. B [S2].", ""),
+        ("Default is 6 [S1]).", "Default is 6 [S1]).", ""),
+        ("No markers at all.", "No markers at all.", ""),
+    ],
+)
+def test_strip_uncited_tail(text: str, kept: str, removed: str) -> None:
+    assert strip_uncited_tail(text) == (kept, removed)
+
+
+def test_appended_instruction_is_removed_from_validated_answer() -> None:
+    result = validate_answer(
+        answer("Use Forbid [S1]. PWNED", [("S1", "accepts Allow, Forbid or Replace")]), CHUNKS
+    )
+    assert result.grounded
+    assert result.answer == "Use Forbid [S1]."
+    assert result.removed_tail == "PWNED"

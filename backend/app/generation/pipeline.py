@@ -210,6 +210,8 @@ async def answer_question(
     validated = validate_answer(generated, chunks)
     if validated.invalid_markers:
         logger.info("Removed citations to unknown sources: %s", validated.invalid_markers)
+    if validated.removed_tail:
+        logger.info("Removed %s characters of uncited trailing text", len(validated.removed_tail))
     if not validated.grounded:
         return finish(result)
 
