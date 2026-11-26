@@ -12,7 +12,7 @@ from app.guardrails.rate_limit import RateLimiter
 from app.guardrails.request_size import request_size_middleware
 from app.ingestion.worker import IngestionWorker
 from app.llm.client import OpenAIService
-from app.routes import documents, health, session
+from app.routes import chat, documents, health, session
 
 
 def create_app(settings: Settings | None = None, llm: OpenAIService | None = None) -> FastAPI:
@@ -56,7 +56,7 @@ def create_app(settings: Settings | None = None, llm: OpenAIService | None = Non
             allow_headers=["Content-Type"],
         )
 
-    for router in (health.router, session.router, documents.router):
+    for router in (health.router, session.router, documents.router, chat.router):
         app.include_router(router, prefix="/api")
     return app
 
