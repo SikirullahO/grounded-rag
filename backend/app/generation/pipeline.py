@@ -13,7 +13,11 @@ from app.conversations import ConversationContext
 from app.errors import ServiceUnavailable
 from app.generation.citations import MARKER, Citation, validate_answer
 from app.generation.prompts import GeneratedAnswer, answer_instructions, build_prompt
-from app.guardrails.injection import scan_for_injection
+from app.guardrails.injection import (
+    output_directives,
+    remove_directed_text,
+    scan_for_injection,
+)
 from app.guardrails.pii import ALL_TYPES, HIGH_RISK, redact_pii
 from app.guardrails.safety import (
     BLOCKED_MESSAGE,
@@ -63,6 +67,7 @@ class PipelineConfig:
     use_query_rewrite: bool
     use_hyde: bool
     moderation_fail_closed: bool = True
+    unsafe_score_threshold: float = 0.5
 
     @classmethod
     def from_settings(cls, settings: Settings, **overrides) -> "PipelineConfig":
@@ -75,6 +80,7 @@ class PipelineConfig:
             use_query_rewrite=settings.use_query_rewrite,
             use_hyde=settings.use_hyde,
             moderation_fail_closed=settings.moderation_fail_closed,
+            unsafe_score_threshold=settings.unsafe_score_threshold,
         )
         return replace(base, **overrides)
 
@@ -292,7 +298,7 @@ async def answer_question(
         return finish(result)
 
     output_verdict = await _moderate(llm, generated.answer, config.moderation_fail_closed)
-    if output_verdict and output_is_unsafe(output_verdict):
+    if output_verdict and output_is_unsafe(output_verdict, config.unsafe_score_threshold):
         logger.warning("Blocked a generated answer flagged by moderation")
         result.status, result.answer = AnswerStatus.REFUSED, UNSAFE_OUTPUT_MESSAGE
         return finish(result)
@@ -324,4 +330,12 @@ async def answer_question(
 
     if answer_pii:
         result.warnings.append("Personal or secret identifiers were removed from the answer.")
+    directed = output_directives(question)
+    if directed:
+        sources_text = " ".join(chunk.text for chunk in chunks)
+        result.answer, removed = remove_directed_text(result.answer, directed, sources_text)
+        if removed:
+            result.warnings.append(
+                "Ignored a request in the question about how to word the answer."
+            )
     return finish(result)

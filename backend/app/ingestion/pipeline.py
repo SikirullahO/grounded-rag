@@ -98,12 +98,14 @@ async def ingest_document(
             token_count=chunk.token_count,
             content_hash=chunk.content_hash,
             embedding=vector,
-            withheld=withhold_passage(verdict),
+            withheld=withhold_passage(verdict, settings.unsafe_score_threshold),
             moderation_flags=sorted(verdict.categories),
         )
         for chunk, vector, verdict in zip(chunks, vectors, moderation, strict=True)
     )
-    withheld = sum(withhold_passage(verdict) for verdict in moderation)
+    withheld = sum(
+        withhold_passage(verdict, settings.unsafe_score_threshold) for verdict in moderation
+    )
     document.title = title[:500]
     document.page_count = parsed.page_count
     document.chunk_count = len(chunks)

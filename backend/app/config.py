@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     moderation_model: str = "omni-moderation-latest"
     # When moderation is unavailable: refuse (True) or continue with prompt-level rules only.
     moderation_fail_closed: bool = True
+    # illicit/violent score at or above which answers are blocked and passages withheld.
+    unsafe_score_threshold: float = 0.5
     # Redact emails and phone numbers in uploads too (high-risk identifiers are always redacted).
     redact_contact_details: bool = False
     embedding_batch_size: int = 96

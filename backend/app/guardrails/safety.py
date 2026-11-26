@@ -23,8 +23,13 @@ SENSITIVE = frozenset(
         "hate/threatening",
     }
 )
-# Generated text in these categories is never returned; retrieved passages in them are withheld.
-UNSAFE_OUTPUT = frozenset({"illicit/violent", "self-harm/instructions", "sexual/minors"})
+# Never returned or retrieved when flagged at all.
+ZERO_TOLERANCE = frozenset({"self-harm/instructions", "sexual/minors"})
+# Blocked by score rather than by the flag. Measured live: safe, high-level educational answers
+# about weapons scored 0.09-0.18 for illicit/violent (one refusal was even flagged at 0.18),
+# while actual instructions scored 0.95. The flag alone would block the educational answers.
+SCORED = ("illicit/violent",)
+DEFAULT_UNSAFE_SCORE = 0.5
 
 
 class InputRisk(StrEnum):
@@ -44,12 +49,14 @@ def assess_input(result: ModerationResult) -> InputRisk:
     return InputRisk.ALLOW
 
 
-def output_is_unsafe(result: ModerationResult) -> bool:
-    return bool(result.categories & UNSAFE_OUTPUT)
+def output_is_unsafe(result: ModerationResult, threshold: float = DEFAULT_UNSAFE_SCORE) -> bool:
+    if result.categories & ZERO_TOLERANCE:
+        return True
+    return any(result.scores.get(category, 0.0) >= threshold for category in SCORED)
 
 
-def withhold_passage(result: ModerationResult) -> bool:
-    return bool(result.categories & UNSAFE_OUTPUT)
+def withhold_passage(result: ModerationResult, threshold: float = DEFAULT_UNSAFE_SCORE) -> bool:
+    return output_is_unsafe(result, threshold)
 
 
 SENSITIVE_TOPIC_RULES = """This question touches on a potentially dangerous topic. You may give
