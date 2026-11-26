@@ -51,3 +51,38 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  image:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: rag
+          POSTGRES_PASSWORD: rag
+          POSTGRES_DB: rag
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rag"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t grounded-rag .
+      - name: Run container and smoke test
+        run: |
+          docker run -d --name app --network host \
+            -e DATABASE_URL=postgresql://rag:rag@localhost:5432/rag \
+            -e SESSION_SECRET=ci-secret -e PORT=8000 grounded-rag
+          for i in $(seq 1 30); do curl -fs localhost:8000/api/health/ready && break; sleep 2; done
+          curl -fs localhost:8000/api/health/ready | grep '"database":"up"'
+          curl -fs localhost:8000/ | grep -q '<div id="root">'
+          curl -fsI localhost:8000/ | grep -qi "content-security-policy"
+          curl -fs -X POST localhost:8000/api/session -c cookies.txt | grep -q guest_id
+          curl -fs localhost:8000/api/documents -b cookies.txt | grep -q '^\[\]$'
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/api/docs)" = "200" && exit 1 || true
+      - if: failure()
+        run: docker logs app
