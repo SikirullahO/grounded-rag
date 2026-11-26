@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import Field, SecretStr, field_validator
@@ -46,6 +47,8 @@ class Settings(BaseSettings):
     max_question_chars: int = 1000
     guest_ttl_days: int = 7
     run_ingestion_worker: bool = True
+    static_dir: Path | None = None
+    forwarded_ip_hops: int = 0
 
     rate_limit_per_minute: int = 10
     daily_questions_per_guest: int = 40

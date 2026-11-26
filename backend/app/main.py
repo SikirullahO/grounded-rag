@@ -1,5 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,12 +8,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import Settings, get_settings
 from app.db import dispose_engine, get_sessionmaker
 from app.errors import register_error_handlers
+from app.frontend import mount_frontend, security_headers_middleware
 from app.guardrails.origin import origin_check_middleware
 from app.guardrails.rate_limit import RateLimiter
 from app.guardrails.request_size import request_size_middleware
 from app.ingestion.worker import IngestionWorker
 from app.llm.client import OpenAIService
 from app.routes import chat, documents, health, session
+
+DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 def create_app(settings: Settings | None = None, llm: OpenAIService | None = None) -> FastAPI:
@@ -45,6 +49,7 @@ def create_app(settings: Settings | None = None, llm: OpenAIService | None = Non
     app.state.rate_limiter = RateLimiter()
 
     register_error_handlers(app)
+    app.middleware("http")(security_headers_middleware)
     app.middleware("http")(origin_check_middleware(settings.cors_origins))
     app.middleware("http")(request_size_middleware(settings.max_upload_bytes))
     if settings.cors_origins:
@@ -58,6 +63,7 @@ def create_app(settings: Settings | None = None, llm: OpenAIService | None = Non
 
     for router in (health.router, session.router, documents.router, chat.router):
         app.include_router(router, prefix="/api")
+    mount_frontend(app, settings.static_dir or DEFAULT_STATIC_DIR)
     return app
 
 

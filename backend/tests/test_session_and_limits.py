@@ -119,3 +119,27 @@ async def test_guest_daily_quota(db) -> None:
     with pytest.raises(QuotaExceeded):
         await ensure_guest_quota(db, guest.id, "chat", limit=2)
     await ensure_guest_quota(db, guest.id, "upload", limit=2)
+
+
+@pytest.mark.parametrize(
+    ("hops", "header", "expected"),
+    [
+        (0, "1.1.1.1", "peer"),
+        (1, "6.6.6.6, 2.2.2.2", "2.2.2.2"),
+        (2, "6.6.6.6, 2.2.2.2, 10.0.0.1", "2.2.2.2"),
+        (1, "", "peer"),
+    ],
+)
+def test_client_ip_trusts_only_proxy_appended_addresses(hops, header, expected) -> None:
+    from types import SimpleNamespace
+
+    from app.deps import client_ip
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(settings=SimpleNamespace(forwarded_ip_hops=hops))
+        ),
+        headers={"x-forwarded-for": header},
+        client=SimpleNamespace(host="peer"),
+    )
+    assert client_ip(request) == expected
