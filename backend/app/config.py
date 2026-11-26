@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     chunk_size_tokens: int = 512
     chunk_overlap_tokens: int = 50
 
-    retrieval_top_k: int = 6
+    retrieval_top_k: int = 5
     retrieval_candidates: int = 20
     retrieval_mode: str = "hybrid"
     rrf_k: int = 60
