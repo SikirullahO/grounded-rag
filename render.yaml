@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: grounded-rag
+    runtime: docker
+    plan: free
+    region: oregon
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: FORWARDED_IP_HOPS
+        value: "1"
+      - key: DAILY_BUDGET_USD
+        value: "0.50"
+      - key: MONTHLY_BUDGET_USD
+        value: "5.00"
