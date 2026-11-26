@@ -21,13 +21,21 @@ SECURITY_HEADERS = {
 DOCS_PATHS = ("/api/docs", "/api/openapi.json")
 
 
-async def security_headers_middleware(request: Request, call_next):
-    response = await call_next(request)
-    if request.url.path.startswith(DOCS_PATHS):
+HSTS = "max-age=31536000; includeSubDomains"
+
+
+def security_headers_middleware(hsts: bool):
+    async def middleware(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith(DOCS_PATHS):
+            return response
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        if hsts:
+            response.headers.setdefault("Strict-Transport-Security", HSTS)
         return response
-    for name, value in SECURITY_HEADERS.items():
-        response.headers.setdefault(name, value)
-    return response
+
+    return middleware
 
 
 def mount_frontend(app: FastAPI, static_dir: Path) -> None:
@@ -38,7 +46,7 @@ def mount_frontend(app: FastAPI, static_dir: Path) -> None:
     app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
     root = static_dir.resolve()
 
-    @app.get("/{path:path}", include_in_schema=False)
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def spa(path: str):
         if path.startswith("api/"):
             return JSONResponse(error_body("not_found", "Not found."), status_code=404)

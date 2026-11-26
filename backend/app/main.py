@@ -49,7 +49,7 @@ def create_app(settings: Settings | None = None, llm: OpenAIService | None = Non
     app.state.rate_limiter = RateLimiter()
 
     register_error_handlers(app)
-    app.middleware("http")(security_headers_middleware)
+    app.middleware("http")(security_headers_middleware(hsts=settings.is_production))
     app.middleware("http")(origin_check_middleware(settings.cors_origins))
     app.middleware("http")(request_size_middleware(settings.max_upload_bytes))
     if settings.cors_origins:

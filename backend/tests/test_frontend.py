@@ -46,3 +46,20 @@ async def test_security_headers_are_set(static_client) -> None:
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
+
+
+async def test_head_requests_are_supported(static_client) -> None:
+    for path in ["/", "/documents/123", "/api/health"]:
+        assert (await static_client.head(path)).status_code == 200
+
+
+async def test_hsts_is_sent_only_in_production(tmp_path) -> None:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<html>app shell</html>")
+    for environment, expected in [("production", True), ("development", False)]:
+        app = create_app(
+            Settings(static_dir=tmp_path, run_ingestion_worker=False, environment=environment)
+        )
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            headers = (await c.get("/")).headers
+        assert ("strict-transport-security" in headers) is expected
