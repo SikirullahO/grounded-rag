@@ -61,8 +61,9 @@ Prices per 1M tokens: `gpt-5-mini` $0.25 input / $2.00 output; `text-embedding-3
 | Question (embedding + generation with 5 passages; output includes reasoning tokens) | ~3k in, ~0.5–1k out | ~$0.002–0.003 |
 | Follow-up question (adds a rewrite call) | +~0.3k in, ~0.1k out | +~$0.0003 |
 
-*These are estimates from token arithmetic, not measurements.* Measured per-question cost will be
-reported by the evaluation in [evaluation.md](evaluation.md).
+Measured in the evaluation: **$0.0015–0.0017 per question** on average across 58 questions
+(embedding, rewrite and generation), with p50 latency of about 6 s. See
+[evaluation.md](evaluation.md). The ingestion figure above remains an estimate.
 
 ### Usage limits that bound spend
 
@@ -73,7 +74,7 @@ reported by the evaluation in [evaluation.md](evaluation.md).
 | Uploads per visitor | 20/day, 10 documents kept, 5 MB each, 150 pages, 400 passages per document |
 | Request rate | 10/minute per visitor; 5 new sessions/hour per IP |
 
-At the estimated cost per question, the daily cap allows roughly 150–250 questions a day across all
+At the measured cost per question, the daily cap allows roughly 300 questions a day across all
 visitors. Once a cap is reached, the app returns a clear "usage budget reached" message until the
 next UTC day or month. Set a matching budget on the OpenAI project as an independent backstop.
 

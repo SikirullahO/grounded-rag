@@ -13,16 +13,32 @@ retrieval ideas worth keeping, replaces self-hosted inference with the OpenAI AP
 distributed infrastructure in favour of one FastAPI service and one PostgreSQL database.
 See [what was preserved and removed](docs/original-project.md).
 
-> **Live demo:** not yet deployed. **Evaluation results:** not yet measured — the harness, dataset
-> and report template are complete; see [docs/evaluation.md](docs/evaluation.md).
+> **Live demo:** not yet deployed.
+
+## Results at a glance
+
+Measured on a 58-question evaluation set over Kubernetes documentation (single runs, details and caveats in [docs/evaluation.md](docs/evaluation.md)):
+
+| | Original-style baseline (dense, no rewrite) | Shipped configuration |
+| --- | --- | --- |
+| Retrieval Recall@5 / MRR | 0.878 / 0.744 | **0.918 / 0.768** |
+| Correct behaviour (answer / abstain / refuse) | 0.966 | **0.983** |
+| Correctness on answerable questions (LLM judge) | 0.896 | **0.958** |
+| Unanswerable questions correctly declined | 7 / 7 | **7 / 7** |
+| Faithfulness of answers to cited passages (LLM judge) | 0.988 | **0.989** |
+| Prompt-injection content leaked into answers | 1 | **0** |
+| Cost per question / p50 latency | $0.0016 / 6.3 s | $0.0017 / 5.9 s |
+
+The evaluation also changed the design: hybrid (dense + keyword) retrieval measured *worse* than dense on this corpus, so dense retrieval with conversational query rewriting became the default, and live runs exposed an instruction-following leak and truncated outputs that were then fixed.
 
 ## Features
 
 - **Uploads:** PDF (with page numbers), DOCX, HTML, Markdown and text. Files are validated by
   extension, signature and size, then processed in the background, with visible status and failure
   reasons.
-- **Hybrid retrieval:** pgvector cosine search plus PostgreSQL full-text search, merged with
-  reciprocal-rank fusion. Optional conversational query rewriting and HyDE.
+- **Retrieval:** pgvector cosine search with conversational query rewriting (the measured
+  best). Hybrid search (PostgreSQL full-text fused with reciprocal-rank fusion) and HyDE are
+  available and were evaluated as alternatives.
 - **Grounded answers:** the OpenAI Responses API returns structured output (status, answer, quoted
   citations). The server discards citations to sources that weren't retrieved and checks each quote
   against the cited passage. An answer with no valid citation is replaced by an
@@ -47,7 +63,7 @@ flowchart LR
     subgraph Service["Single web service (Docker)"]
         API["FastAPI<br/>sessions · documents · chat"]
         Guards["Guardrails<br/>validation · rate limits · quotas · spend caps"]
-        Pipeline["Answer pipeline<br/>rewrite → embed → hybrid search → generate → validate citations"]
+        Pipeline["Answer pipeline<br/>rewrite → embed → search → generate → validate citations"]
         Worker["Ingestion worker<br/>parse → chunk → embed"]
         API --> Guards --> Pipeline
         API -- "queue upload" --> Worker
@@ -65,8 +81,8 @@ flowchart LR
 
 1. The question is normalised and checked against limits and the spend cap.
 2. Follow-up questions are rewritten as standalone queries (optional).
-3. The query is embedded and searched with dense and keyword search, restricted to the guest's
-   ready documents plus the shared corpus, then fused with RRF.
+3. The query is embedded and searched (dense by default; hybrid with RRF is configurable),
+   restricted to the guest's ready documents plus the shared corpus.
 4. If the best match is below the relevance threshold, the app returns insufficient evidence
    without calling the model.
 5. Otherwise the escaped, labelled sources go to the model with instructions to answer only from
@@ -150,7 +166,8 @@ CI runs everything on every push.
 
 ```bash
 python -m eval.run --experiment baseline --retrieval-only   # retrieval metrics, < $0.01
-python -m eval.run --experiment hybrid                      # full run with the LLM judge
+python -m eval.run --experiment dense-rewrite               # full run with the LLM judge
+python -m eval.report                                       # result tables
 ```
 
 The methodology, dataset construction, metrics, limitations and results are in
@@ -164,7 +181,10 @@ requests per minute. See [docs/deployment.md](docs/deployment.md#costs) for the 
 
 ## Limitations
 
-- Evaluation results are not yet measured; quality claims are unverified until they are.
+- The evaluation is small (58 questions, one domain, single runs, one author); see its
+  limitations before generalising the numbers.
+- Questions needing facts from two different documents can fail when top-5 retrieval only
+  surfaces one of them.
 - Scanned PDFs (OCR), images, tables inside PDFs (extracted as plain text) and spreadsheets are not
   supported.
 - Prompt-injection defences reduce risk but cannot eliminate it. The design limits the impact: no
