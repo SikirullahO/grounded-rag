@@ -327,6 +327,9 @@ test("Stop aborts the request, saves nothing and restores the question", async (
   expect(screen.getByText(/Nothing was saved/)).toBeTruthy();
   expect(composer().value).toBe("Long question?");
   expect(document.querySelectorAll(".message--user")).toHaveLength(0);
+  // Regression: the Stop click must not be re-dispatched as a form submit.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(api.askStream).toHaveBeenCalledTimes(1);
 });
 
 test("a streamed draft that fails the final checks is labelled as withdrawn", async () => {

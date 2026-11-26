@@ -127,11 +127,23 @@ export function Composer({
           aria-describedby="composer-hint"
         />
         {pending && onStop ? (
-          <button type="button" className="send-button" onClick={onStop} aria-label="Stop generating">
+          // Distinct keys stop React from reusing this element as the submit button; otherwise
+          // the click that stops a request can be re-dispatched as a form submit.
+          <button
+            key="stop"
+            type="button"
+            className="send-button"
+            onClick={(event) => {
+              event.preventDefault();
+              onStop();
+            }}
+            aria-label="Stop generating"
+          >
             <StopIcon />
           </button>
         ) : (
           <button
+            key="send"
             type="submit"
             className="send-button"
             disabled={!canSend}
