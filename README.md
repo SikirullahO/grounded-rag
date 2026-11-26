@@ -2,9 +2,11 @@
 
 [![CI](https://github.com/SikirullahO/grounded-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/SikirullahO/grounded-rag/actions/workflows/ci.yml)
 
-A document question-answering application that answers **only from retrieved evidence**, shows
-**verifiable citations**, says so when the documents don't support an answer, and runs on a
-single low-cost service with a measurable evaluation pipeline.
+A document question-answering application with **verifiable citations** and **persistent
+conversations**. It answers from your documents when they contain the answer, falls back to
+**clearly labelled general knowledge** when they don't (never presenting it as coming from the
+documents), and runs on a single low-cost service with layered safety controls and a measurable
+evaluation pipeline.
 
 It started as a simplification of
 [FareedKhan-dev/scalable-rag-pipeline](https://github.com/FareedKhan-dev/scalable-rag-pipeline),
@@ -39,18 +41,39 @@ The evaluation also changed the design: hybrid (dense + keyword) retrieval measu
 - **Retrieval:** pgvector cosine search with conversational query rewriting (the measured
   best). Hybrid search (PostgreSQL full-text fused with reciprocal-rank fusion) and HyDE are
   available and were evaluated as alternatives.
-- **Grounded answers:** the OpenAI Responses API returns structured output (status, answer, quoted
-  citations). The server discards citations to sources that weren't retrieved and checks each quote
-  against the cited passage. An answer with no valid citation is replaced by an
-  insufficient-evidence response.
+- **Answer types:** one structured Responses API call returns one of four kinds of reply:
+  - **from your documents**: cited, with the citations validated;
+  - **general knowledge**: labelled, with any citations stripped so none can be fabricated;
+  - **a clarifying question**;
+  - **insufficient evidence**: used when you ask about your own documents and they don't contain
+    the answer, so that private facts are never guessed.
+
+  For document answers, the server drops citations to sources that weren't retrieved and checks
+  each quote against its passage. A "documents" answer without a valid citation is rejected.
+- **Conversation memory:** conversations and messages (with their citations) are stored in Postgres
+  per workspace. They survive refreshes and restarts, can be reopened and continued, and are
+  private to their owner. Follow-up questions are rewritten using recent messages plus a rolling
+  summary of older ones. "Summarise the uploaded document" reads the document itself, and
+  follow-ups stay on the documents the previous answer cited.
 - **Conversational workspace:** a collapsible sidebar (a drawer on mobile) with New chat, recent
-  chats (stored only in the browser) and a Documents view. Answers render as Markdown, and inline
+  chats and a Documents view. Answers render as Markdown, and inline
   citation chips open source cards with the document, page, section, verified quote and retrieved
   passage. Uploads can be made from the composer, with live processing status. Light and dark
   themes follow the system setting.
-- **Guardrails:** document-level authorization in SQL, prompt-injection handling for questions and
-  documents, a canary for leaked instructions, rate limits, daily quotas, and global daily and
-  monthly spend caps. See [docs/security.md](docs/security.md).
+- **Safety and privacy:**
+  - OpenAI moderation (`omni-moderation-latest`) on questions, document passages and answers.
+    Sensitive topics get educational-only answers, dangerous output is blocked, self-harm gets
+    support resources, and a moderation outage fails closed.
+  - PII detection and redaction (cards, SSNs, IBANs, keys and secrets, optionally contact details)
+    before storage, embedding and model calls, and in answers.
+  - Document- and conversation-level authorization in SQL.
+  - Prompt-injection handling for questions and documents, with a canary for leaked instructions.
+  - Rate limits, daily quotas and global spend caps.
+
+  See [docs/security.md](docs/security.md).
+- **Reliable storage:** original uploads, redacted extracted text, chunks, embeddings and
+  processing status are kept in Postgres. Failed documents can be reprocessed without
+  re-uploading, and identical re-uploads reuse the existing document.
 - **Anonymous workspaces:** each visitor gets a private, expiring workspace via a signed cookie and
   can also query a shared, read-only demo corpus of Kubernetes documentation.
 - **Evaluation:** a 58-question dataset (factual, multi-hop, follow-up, unanswerable and
@@ -68,35 +91,49 @@ flowchart LR
     Browser["Browser<br/>React SPA"] -- "HTTPS, signed cookie" --> API
 
     subgraph Service["Single web service (Docker)"]
-        API["FastAPI<br/>sessions · documents · chat"]
-        Guards["Guardrails<br/>validation · rate limits · quotas · spend caps"]
-        Pipeline["Answer pipeline<br/>rewrite → embed → search → generate → validate citations"]
-        Worker["Ingestion worker<br/>parse → chunk → embed"]
+        API["FastAPI<br/>sessions · documents · conversations · chat"]
+        Guards["Guardrails<br/>validation · PII redaction · moderation · limits · spend caps"]
+        Pipeline["Answer pipeline<br/>context → rewrite → search → generate → moderate → validate"]
+        Worker["Ingestion worker<br/>parse → redact → chunk → moderate → embed"]
         API --> Guards --> Pipeline
         API -- "queue upload" --> Worker
     end
 
-    Pipeline -- "Responses API, embeddings" --> OpenAI[(OpenAI API)]
-    Worker -- "embeddings" --> OpenAI
+    Pipeline -- "Responses API, embeddings, moderation" --> OpenAI[(OpenAI API)]
+    Worker -- "embeddings, moderation" --> OpenAI
     Pipeline -- "vector + full-text search,<br/>owner-scoped" --> DB
     Worker -- "chunks, vectors, status" --> DB
     Guards -- "usage events" --> DB
-    DB[("PostgreSQL + pgvector<br/>guests · documents · chunks · usage")]
+    Pipeline -- "messages, summaries" --> DB
+    DB[("PostgreSQL + pgvector<br/>guests · documents · originals · chunks ·<br/>conversations · messages · usage")]
 ```
 
 **Request flow for a question:**
 
-1. The question is normalised and checked against limits and the spend cap.
-2. Follow-up questions are rewritten as standalone queries (optional).
-3. The query is embedded and searched (dense by default; hybrid with RRF is configurable),
-   restricted to the guest's ready documents plus the shared corpus.
-4. If the best match is below the relevance threshold, the app returns insufficient evidence
-   without calling the model.
-5. Otherwise the escaped, labelled sources go to the model with instructions to answer only from
-   them.
-6. The structured output is validated: canary check, citation check and quote verification.
-7. The response carries the answer, citations and passages, latency and cost. Every model call's
-   usage is recorded.
+1. The question is normalised and checked against limits and the spend cap. High-risk PII is
+   redacted, and the question is moderated: blocked, self-harm support, sensitive (educational
+   mode), or allowed.
+2. If the request continues a conversation, it loads that conversation's recent messages and
+   rolling summary, after checking that it belongs to the current workspace. Follow-ups are
+   rewritten into standalone queries.
+3. Retrieval:
+   - Whole-document requests read the target document.
+   - Other questions use dense search (hybrid is configurable), plus the documents cited in the
+     previous answer.
+   - Search is restricted to the guest's ready, non-withheld passages and the shared corpus.
+4. Passages below the relevance threshold are dropped, so off-topic questions go to the model
+   without sources and can be answered from general knowledge.
+5. The model receives escaped, labelled sources and the conversation, both marked as untrusted
+   data, and returns a structured reply: documents, general_knowledge, clarification or
+   insufficient_evidence.
+6. Before anything is returned, the output goes through:
+   - a canary check;
+   - moderation of the answer;
+   - citation and quote validation for document answers, plus citation stripping for the other
+     kinds;
+   - PII redaction.
+7. Only after success are the user and assistant messages saved, with citations and retrieval
+   details. Every model call's usage is recorded, even for failed requests.
 
 More detail: [docs/architecture.md](docs/architecture.md).
 
@@ -188,8 +225,12 @@ requests per minute. See [docs/deployment.md](docs/deployment.md#costs) for the 
 
 ## Limitations
 
-- The evaluation is small (58 questions, one domain, single runs, one author); see its
+- The evaluation is small (65 questions, one domain, single runs, one author); see its
   limitations before generalising the numbers.
+- General-knowledge answers come from the model's training data and are not verified against
+  any source. They are labelled, but they can still be wrong.
+- Moderation flags topics, not intent, and PII detection is pattern-based (no names or
+  addresses). Both reduce risk but are not complete; see [docs/security.md](docs/security.md).
 - Given only general documents, the model occasionally applies them to a specific situation the
   documents do not mention (for example, inferring a retention period for "your" report from
   generic defaults). Citations show where the claim came from, but this inference is not detected.

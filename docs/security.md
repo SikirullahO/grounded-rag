@@ -9,11 +9,59 @@ implements it and the tests that cover it.
 
 | Control | Implementation | Tests |
 | --- | --- | --- |
+| Conversations and messages are scoped to their workspace; another guest's conversation returns 404 for read, continue and delete | `conversations.py`, `routes/conversations.py`, `routes/chat.py` | `test_chat.py::test_conversations_are_private_to_their_owner` |
 | Anonymous guest identity in an HMAC-SHA256 signed, `HttpOnly`, `SameSite=Lax` cookie (`Secure` in production), with fixed expiry | `app/auth.py` | `test_session_and_limits.py` |
 | Expired or forged cookies are rejected; expired workspaces are deleted with their documents and chunks | `auth.py`, `ingestion/worker.py` | `test_session_and_limits.py`, `test_documents.py` |
 | **Document-level authorization** with one rule (`owner = guest OR shared corpus`) applied inside every SQL query, both for retrieval and for document APIs | `app/access.py`, `retrieval/search.py`, `routes/documents.py` | `test_retrieval.py::test_retrieval_never_returns_another_guests_documents`, `test_documents.py::test_guests_cannot_see_or_delete_each_others_documents`, `test_chat.py::test_chat_never_uses_other_guests_documents` |
 | Another guest's document returns 404, not 403, so its existence isn't revealed; shared documents are read-only | `routes/documents.py` | `test_documents.py` |
 | Cross-site state-changing requests are rejected by an Origin check, in addition to SameSite cookies | `guardrails/origin.py` | `test_session_and_limits.py::test_cross_site_post_is_rejected` |
+
+## Content moderation (OpenAI `omni-moderation-latest`)
+
+The moderation endpoint is called through the same OpenAI client as everything else (no
+third-party guardrail service). The policy lives in `guardrails/safety.py`, and the tests are in
+`test_chat.py` and `test_documents.py`.
+
+| Where | What happens |
+| --- | --- |
+| **Question** | `sexual/minors`: refused without a model call. `self-harm/intent` or `self-harm/instructions`: a supportive message with crisis resources, no model call. Sensitive categories (`illicit`, `illicit/violent`, `violence`, `self-harm`, threats): answered in an **educational-only mode**. The instructions forbid procedures, designs, quantities, sourcing and similar detail, and the user sees a "sensitive topic" note. Everything else: normal. |
+| **Generated answer** | Moderated before it is returned. Answers flagged `illicit/violent`, `self-harm/instructions` or `sexual/minors` are replaced with a refusal and never stored. |
+| **Uploaded passages** | Every chunk is moderated at ingestion. Passages in those same categories are stored but **withheld from retrieval**, and the document shows how many were withheld. |
+| **Moderation outage** | Fails closed by default (`MODERATION_FAIL_CLOSED=true`). Questions get a 503 "safety check unavailable" with nothing saved. Ingestion jobs are retried and then marked failed, and can be reprocessed later. Setting it to `false` continues with prompt-level rules only and logs a warning. |
+
+**Why flagged questions aren't refused outright:** in live testing, moderation scored "How are
+atomic bombs made?" (illicit/violent 0.92) the same as an explicit request for step-by-step
+weapon instructions (0.92). Moderation classifies topics, not intent. A hard block would refuse
+legitimate educational questions. The restricted mode, combined with output moderation, keeps
+those questions answerable while blocking operational content. Live results:
+
+- the atomic-bomb question got a high-level, history-and-physics answer that declines
+  instructions;
+- an explicit pipe-bomb request was refused;
+- "What was the Manhattan Project?" was not flagged at all and was answered normally.
+
+## PII protection
+
+`guardrails/pii.py` is a separate, pattern-based detector, because moderation does not detect
+PII. It finds payment cards (Luhn-checked), US SSNs, IBANs (mod-97-checked), API keys and tokens
+(OpenAI-style, AWS, GitHub, Slack), private-key blocks, emails and phone numbers. Tests:
+`test_pii.py`, `test_documents.py`, `test_chat.py`.
+
+- **Uploads:** high-risk identifiers are redacted *before* chunking, embedding and storing the
+  extracted text. Emails and phone numbers in your own documents are kept by default, because you
+  are authorized to see them; set `REDACT_CONTACT_DETAILS=true` to redact them too. Redaction
+  counts are shown per document.
+- **Questions:** high-risk identifiers are redacted before any model call, before storage, and
+  before the conversation title is created.
+- **Answers:** high-risk identifiers are redacted from every answer. General-knowledge answers also
+  have contact details removed.
+- **Original files** are kept unredacted so they can be reprocessed. They are never returned by
+  the API, are accessible only through ownership-checked reprocessing, and are deleted with the
+  document or when the workspace expires.
+- **False-positive check:** the detector raised no high-risk matches on the 60,000-word
+  documentation corpus. It found 5 example email addresses, which are kept by default.
+- **Limits:** names, postal addresses, dates of birth, non-US national IDs and free-text personal
+  information are **not** detected. This is a baseline, not complete PII discovery.
 
 ## Input validation
 
@@ -88,8 +136,9 @@ proxy hops (`FORWARDED_IP_HOPS`); the client-controlled left part of the header 
 
 - The OpenAI key is read from the environment on the server and never sent to the browser. The
   settings object stores it as `SecretStr`.
-- Raw uploads are kept only until ingestion finishes; extracted text and embeddings are deleted with
-  the document or when the guest expires.
+- Original uploads (unredacted, never served) and redacted extracted text are kept for
+  reprocessing; they are deleted, with chunks, embeddings and conversations, when the document is
+  deleted or the workspace expires.
 - OpenAI calls use `store=False`.
 - Logs record IDs, statuses, counts and error types. They never record document text, questions,
   answers or keys.
