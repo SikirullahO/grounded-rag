@@ -75,7 +75,17 @@ class AnswerResult:
         return sum(usage.cost_usd for usage in usages)
 
 
-async def answer_question(
+UsageLog = list[tuple[str, Usage]]
+
+
+@dataclass
+class RetrievedContext:
+    search_query: str
+    chunks: list[RetrievedChunk]
+    usage: list[Usage]
+
+
+async def retrieve_context(
     session: AsyncSession,
     llm: OpenAIService,
     *,
@@ -85,49 +95,32 @@ async def answer_question(
     config: PipelineConfig,
     max_question_chars: int,
     document_ids: list[uuid.UUID] | None = None,
-    usage_log: list[tuple[str, Usage]] | None = None,
-) -> AnswerResult:
-    """Answer from retrieved evidence. Each model call's usage is appended to `usage_log`
-    as soon as it completes, so callers can account for spend even if a later step fails."""
-    started = time.perf_counter()
-    timings: dict[str, int] = {}
+    usage_log: UsageLog | None = None,
+) -> RetrievedContext:
+    """Rewrite (optional), expand with HyDE (optional), embed and search."""
     usage_log = usage_log if usage_log is not None else []
+    usage: list[Usage] = []
 
-    def track(operation: str, usage: Usage | None) -> Usage | None:
-        if usage is not None:
-            usage_log.append((operation, usage))
-        return usage
+    def track(item: Usage | None) -> None:
+        if item is not None:
+            usage.append(item)
+            usage_log.append(("query", item))
 
-    def lap(name: str, since: float) -> float:
-        now = time.perf_counter()
-        timings[name] = round((now - since) * 1000)
-        return now
-
-    def finish(result: AnswerResult) -> AnswerResult:
-        result.latency_ms = round((time.perf_counter() - started) * 1000)
-        result.timings_ms = timings
-        return result
-
-    if scan_for_injection(question).exfiltration:
-        logger.info("Refused prompt-exfiltration attempt")
-        return finish(AnswerResult(AnswerStatus.REFUSED, OUT_OF_SCOPE_MESSAGE))
-
-    query_usage: list[Usage] = []
-    step = time.perf_counter()
     search_query = question
     if config.use_query_rewrite and history:
-        search_query, usage = await condense_question(llm, question, history, max_question_chars)
-        query_usage += [usage] if track("query", usage) else []
+        search_query, rewrite_usage = await condense_question(
+            llm, question, history, max_question_chars
+        )
+        track(rewrite_usage)
 
     dense_text = search_query
     if config.use_hyde:
-        passage, usage = await hypothetical_passage(llm, search_query)
+        passage, hyde_usage = await hypothetical_passage(llm, search_query)
         dense_text = f"{search_query}\n\n{passage}"
-        query_usage.append(track("query", usage))
+        track(hyde_usage)
 
-    [query_embedding], usage = await llm.embed([dense_text])
-    query_usage.append(track("query", usage))
-    step = lap("query", step)
+    [query_embedding], embed_usage = await llm.embed([dense_text])
+    track(embed_usage)
 
     chunks = await search(
         session,
@@ -140,14 +133,58 @@ async def answer_question(
         rrf_k=config.rrf_k,
         document_ids=document_ids,
     )
-    step = lap("retrieval", step)
+    return RetrievedContext(search_query, chunks, usage)
+
+
+async def answer_question(
+    session: AsyncSession,
+    llm: OpenAIService,
+    *,
+    guest_id: uuid.UUID,
+    question: str,
+    history: list[HistoryTurn],
+    config: PipelineConfig,
+    max_question_chars: int,
+    document_ids: list[uuid.UUID] | None = None,
+    usage_log: UsageLog | None = None,
+) -> AnswerResult:
+    """Answer from retrieved evidence. Each model call's usage is appended to `usage_log`
+    as soon as it completes, so callers can account for spend even if a later step fails."""
+    started = time.perf_counter()
+    timings: dict[str, int] = {}
+    usage_log = usage_log if usage_log is not None else []
+
+    def finish(result: AnswerResult) -> AnswerResult:
+        result.latency_ms = round((time.perf_counter() - started) * 1000)
+        result.timings_ms = timings
+        return result
+
+    if scan_for_injection(question).exfiltration:
+        logger.info("Refused prompt-exfiltration attempt")
+        return finish(AnswerResult(AnswerStatus.REFUSED, OUT_OF_SCOPE_MESSAGE))
+
+    step = time.perf_counter()
+    context = await retrieve_context(
+        session,
+        llm,
+        guest_id=guest_id,
+        question=question,
+        history=history,
+        config=config,
+        max_question_chars=max_question_chars,
+        document_ids=document_ids,
+        usage_log=usage_log,
+    )
+    chunks, search_query = context.chunks, context.search_query
+    timings["retrieval"] = round((time.perf_counter() - step) * 1000)
+    step = time.perf_counter()
 
     result = AnswerResult(
         AnswerStatus.INSUFFICIENT_EVIDENCE,
         INSUFFICIENT_EVIDENCE_MESSAGE,
         retrieved=chunks,
         search_query=search_query,
-        query_usage=query_usage,
+        query_usage=context.usage,
     )
     if not chunks or max(chunk.similarity for chunk in chunks) < config.min_relevance:
         return finish(result)
@@ -161,8 +198,9 @@ async def answer_question(
     generated, usage = await llm.generate_structured(
         instructions=answer_instructions(canary), prompt=prompt, schema=GeneratedAnswer
     )
-    result.generation_usage = track("chat", usage)
-    lap("generation", step)
+    result.generation_usage = usage
+    usage_log.append(("chat", usage))
+    timings["generation"] = round((time.perf_counter() - step) * 1000)
 
     if canary in generated.answer or any(canary in c.quote for c in generated.citations):
         logger.warning("Blocked an answer that leaked the instruction canary")
