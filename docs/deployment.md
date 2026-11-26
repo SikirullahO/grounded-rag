@@ -4,9 +4,10 @@
 [Neon](https://neon.com) PostgreSQL database with pgvector. No object storage, Redis, queue or
 GPU is needed.
 
-> Status: **not yet deployed.** The image builds locally and CI passes; the steps below have not
-> yet been run against the live services. This section will be updated with the URL and the
-> results of a deployed smoke test.
+> Status: **not yet deployed.** CI builds the production image and smoke-tests the running
+> container against PostgreSQL + pgvector (migrations, readiness, served frontend, security
+> headers, sessions). The steps below have not yet been run against Render and Neon. This section
+> will be updated with the URL and the results of a deployed smoke test.
 
 ## Steps
 
