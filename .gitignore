@@ -18,6 +18,7 @@ htmlcov/
 # Frontend
 node_modules/
 frontend/dist/
+*.tsbuildinfo
 backend/app/static/
 
 # Evaluation scratch output (committed results live in eval/results/)
