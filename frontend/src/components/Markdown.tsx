@@ -13,13 +13,22 @@ interface Props {
   text: string;
   citationIds: Set<string>;
   onCitation: (id: string) => void;
+  /** While streaming, sources aren't known yet: show markers as neutral placeholders. */
+  pending?: boolean;
 }
 
-export function Markdown({ text, citationIds, onCitation }: Props) {
+export function Markdown({ text, citationIds, onCitation, pending = false }: Props) {
   const components: Components = {
     a({ href, children }) {
       if (href?.startsWith(CITATION_HREF)) {
         const id = href.slice(CITATION_HREF.length);
+        if (!citationIds.has(id) && pending) {
+          return (
+            <span className="cite cite--pending" title="Sources are shown when the answer is complete">
+              {id}
+            </span>
+          );
+        }
         if (!citationIds.has(id)) {
           return (
             <span className="cite cite--missing" title="Source details unavailable">

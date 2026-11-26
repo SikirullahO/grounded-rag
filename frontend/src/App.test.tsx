@@ -124,7 +124,7 @@ async function renderApp() {
 }
 
 test("a first question creates a conversation and follow-ups reuse its id", async () => {
-  const ask = vi.spyOn(api, "ask").mockResolvedValue(answer());
+  const ask = vi.spyOn(api, "askStream").mockResolvedValue(answer());
   const list = vi.spyOn(api, "conversations").mockResolvedValue([]);
   await renderApp();
   list.mockResolvedValue([summary("conv-1", "What is the default policy?")]);
@@ -132,7 +132,7 @@ test("a first question creates a conversation and follow-ups reuse its id", asyn
   await userEvent.type(composer(), "What is the default policy?{Enter}");
   expect(await screen.findByRole("button", { name: "Show source S1" })).toBeTruthy();
   expect(screen.getByText("From your documents")).toBeTruthy();
-  expect(ask).toHaveBeenLastCalledWith("What is the default policy?", null);
+  expect(ask.mock.lastCall?.slice(0, 2)).toEqual(["What is the default policy?", null]);
 
   const sidebar = screen.getByRole("complementary", { name: "Navigation" });
   expect(await within(sidebar).findByRole("button", { name: "What is the default policy?" })).toBeTruthy();
@@ -140,7 +140,7 @@ test("a first question creates a conversation and follow-ups reuse its id", asyn
 
   await userEvent.type(composer(), "And the second?{Enter}");
   await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
-  expect(ask).toHaveBeenLastCalledWith("And the second?", "conv-1");
+  expect(ask.mock.lastCall?.slice(0, 2)).toEqual(["And the second?", "conv-1"]);
 });
 
 test("after a refresh the open conversation is reloaded from the server in order", async () => {
@@ -182,7 +182,7 @@ test("a conversation that no longer exists falls back to a new chat", async () =
 });
 
 test("a failed request leaves no message behind and restores the question", async () => {
-  vi.spyOn(api, "ask").mockRejectedValue(new ApiError("The safety check is temporarily unavailable.", 503, "x"));
+  vi.spyOn(api, "askStream").mockRejectedValue(new ApiError("The safety check is temporarily unavailable.", 503, "x"));
   await renderApp();
   await userEvent.type(composer(), "Will this fail?{Enter}");
 
@@ -193,7 +193,7 @@ test("a failed request leaves no message behind and restores the question", asyn
 });
 
 test("general knowledge, clarification and support replies are labelled distinctly", async () => {
-  const ask = vi.spyOn(api, "ask");
+  const ask = vi.spyOn(api, "askStream");
   await renderApp();
 
   ask.mockResolvedValueOnce(answer({ status: "general_knowledge", answer: "Plants make sugar.", citations: [] }));
@@ -211,23 +211,25 @@ test("general knowledge, clarification and support replies are labelled distinct
 });
 
 test("Shift+Enter inserts a new line instead of sending", async () => {
-  const ask = vi.spyOn(api, "ask").mockResolvedValue(answer());
+  const ask = vi.spyOn(api, "askStream").mockResolvedValue(answer());
   await renderApp();
   await userEvent.type(composer(), "line one{Shift>}{Enter}{/Shift}line two");
   expect(composer().value).toBe("line one\nline two");
   expect(ask).not.toHaveBeenCalled();
 });
 
-test("the send button is disabled while a request is in progress", async () => {
+test("while a request is in progress, Send becomes Stop and Enter does not send again", async () => {
   let resolve!: (value: ChatResponse) => void;
-  vi.spyOn(api, "ask").mockReturnValue(new Promise((r) => (resolve = r)));
+  vi.spyOn(api, "askStream").mockReturnValue(new Promise((r) => (resolve = r)));
   await renderApp();
   expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
 
   await userEvent.type(composer(), "First question?{Enter}");
-  expect(screen.getByText(/Thinking and checking sources/)).toBeTruthy();
-  await userEvent.type(composer(), "Second one");
-  expect((screen.getByRole("button", { name: "Waiting for answer" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText(/Searching your documents/)).toBeTruthy();
+  await userEvent.type(composer(), "Second one{Enter}");
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop generating" })).toBeTruthy();
+  expect(document.querySelectorAll(".message--user")).toHaveLength(1);
 
   resolve(answer());
   expect(await screen.findByRole("button", { name: "Show source S1" })).toBeTruthy();
@@ -288,4 +290,52 @@ test("files over the size limit are rejected before upload", async () => {
   await userEvent.upload(fileInput, big);
   expect(await screen.findByText("big.pdf is larger than 5 MB.")).toBeTruthy();
   expect(upload).not.toHaveBeenCalled();
+});
+
+test("streamed text appears before the final answer, with pending citation chips", async () => {
+  let finish!: (value: ChatResponse) => void;
+  vi.spyOn(api, "askStream").mockImplementation((_q, _id, onEvent) => {
+    onEvent({ type: "status", stage: "writing", sources: 5 });
+    onEvent({ type: "delta", text: "CronJobs default to **Allow** [S1]." });
+    return new Promise((resolve) => (finish = resolve));
+  });
+  await renderApp();
+  await userEvent.type(composer(), "Default policy?{Enter}");
+
+  expect(await screen.findByText("Allow")).toBeTruthy();
+  expect(screen.getByText("Writing the answer…")).toBeTruthy();
+  expect(screen.getByTitle("Sources are shown when the answer is complete").textContent).toBe("S1");
+  expect(screen.getByRole("button", { name: "Stop generating" })).toBeTruthy();
+
+  finish(answer());
+  expect(await screen.findByRole("button", { name: "Show source S1" })).toBeTruthy();
+  expect(screen.queryByText("Writing the answer…")).toBeNull();
+});
+
+test("Stop aborts the request, saves nothing and restores the question", async () => {
+  vi.spyOn(api, "askStream").mockImplementation(
+    (_q, _id, _onEvent, signal) =>
+      new Promise((_resolve, reject) =>
+        signal?.addEventListener("abort", () => reject(new ApiError("Stopped.", 0, "aborted"))),
+      ),
+  );
+  await renderApp();
+  await userEvent.type(composer(), "Long question?{Enter}");
+  await userEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+
+  expect(await screen.findByText("Stopped.")).toBeTruthy();
+  expect(screen.getByText(/Nothing was saved/)).toBeTruthy();
+  expect(composer().value).toBe("Long question?");
+  expect(document.querySelectorAll(".message--user")).toHaveLength(0);
+});
+
+test("a streamed draft that fails the final checks is labelled as withdrawn", async () => {
+  vi.spyOn(api, "askStream").mockImplementation(async (_q, _id, onEvent) => {
+    onEvent({ type: "delta", text: "A confident but unsupported claim [S9]." });
+    return answer({ status: "insufficient_evidence", answer: "I couldn't find enough information.", citations: [] });
+  });
+  await renderApp();
+  await userEvent.type(composer(), "Unsupported?{Enter}");
+  expect(await screen.findByText(/draft shown while writing was withdrawn/)).toBeTruthy();
+  expect(screen.queryByText(/confident but unsupported/)).toBeNull();
 });

@@ -135,6 +135,82 @@ const json = (data: unknown): RequestInit => ({
   body: JSON.stringify(data),
 });
 
+export type StreamStage = "searching" | "writing" | "checking";
+
+export type StreamEvent = { type: "status"; stage: StreamStage; sources?: number } | { type: "delta"; text: string };
+
+/** Parse complete server-sent events from `buffer`; returns the events and the unparsed rest. */
+export function parseSse(buffer: string): { events: Array<{ event: string; data: unknown }>; rest: string } {
+  const events: Array<{ event: string; data: unknown }> = [];
+  const blocks = buffer.replace(/\r\n/g, "\n").split("\n\n");
+  const rest = blocks.pop() ?? "";
+  for (const block of blocks) {
+    let event = "message";
+    const data: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    if (data.length) events.push({ event, data: JSON.parse(data.join("\n")) });
+  }
+  return { events, rest };
+}
+
+async function askStream(
+  question: string,
+  conversationId: string | null,
+  onEvent: (event: StreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<ChatResponse> {
+  let response: Response;
+  try {
+    response = await fetch("/api/chat/stream", {
+      credentials: "same-origin",
+      signal,
+      ...json({ question, conversation_id: conversationId }),
+    });
+  } catch (err) {
+    if (signal?.aborted) throw new ApiError("Stopped.", 0, "aborted");
+    throw new ApiError("Could not reach the server. Check your connection and try again.", 0, "network");
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(
+      body?.error?.message ?? `Request failed (${response.status}).`,
+      response.status,
+      body?.error?.code ?? "unknown",
+    );
+  }
+  if (!response.body) return request<ChatResponse>("/chat", json({ question, conversation_id: conversationId }));
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = parseSse(buffer);
+      buffer = parsed.rest;
+      for (const { event, data } of parsed.events) {
+        const payload = data as Record<string, unknown>;
+        if (event === "final") return payload as unknown as ChatResponse;
+        if (event === "error") {
+          throw new ApiError(String(payload.message ?? "Request failed."), 503, String(payload.code ?? "unknown"));
+        }
+        if (event === "status") onEvent({ type: "status", stage: payload.stage as StreamStage, sources: payload.sources as number });
+        if (event === "delta") onEvent({ type: "delta", text: String(payload.text ?? "") });
+      }
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (signal?.aborted) throw new ApiError("Stopped.", 0, "aborted");
+    throw new ApiError("The connection was interrupted. Please try again.", 0, "network");
+  }
+  throw new ApiError("The connection was interrupted before the answer finished.", 0, "network");
+}
+
 export const api = {
   startSession: () => request<SessionInfo>("/session", { method: "POST" }),
   session: () => request<SessionInfo>("/session"),
@@ -146,6 +222,7 @@ export const api = {
   },
   deleteDocument: (id: string) => request<void>(`/documents/${id}`, { method: "DELETE" }),
   reprocessDocument: (id: string) => request<DocumentInfo>(`/documents/${id}/reprocess`, { method: "POST" }),
+  askStream,
   ask: (question: string, conversationId: string | null) =>
     request<ChatResponse>("/chat", json({ question, conversation_id: conversationId })),
   conversations: () => request<ConversationSummary[]>("/conversations"),

@@ -1,7 +1,7 @@
 import { useEffect, useRef, type FormEvent, type KeyboardEvent } from "react";
 import type { DocumentInfo } from "../api";
 import { ACCEPTED_TYPES } from "../useDocuments";
-import { AlertIcon, ArrowUpIcon, CheckIcon, PaperclipIcon } from "./Icons";
+import { AlertIcon, ArrowUpIcon, CheckIcon, PaperclipIcon, StopIcon } from "./Icons";
 
 export const MAX_QUESTION_CHARS = 1000;
 const MIN_QUESTION_CHARS = 3;
@@ -28,9 +28,20 @@ interface Props {
   attachments: DocumentInfo[];
   uploadErrors: string[];
   onAttach: (files: File[]) => void;
+  onStop?: () => void;
 }
 
-export function Composer({ value, onChange, onSubmit, pending, uploading, attachments, uploadErrors, onAttach }: Props) {
+export function Composer({
+  value,
+  onChange,
+  onSubmit,
+  pending,
+  uploading,
+  attachments,
+  uploadErrors,
+  onAttach,
+  onStop,
+}: Props) {
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const canSend = !pending && value.trim().length >= MIN_QUESTION_CHARS;
@@ -115,9 +126,20 @@ export function Composer({ value, onChange, onSubmit, pending, uploading, attach
           onKeyDown={onKeyDown}
           aria-describedby="composer-hint"
         />
-        <button type="submit" className="send-button" disabled={!canSend} aria-label={pending ? "Waiting for answer" : "Send"}>
-          {pending ? <span className="spinner spinner--light" aria-hidden="true" /> : <ArrowUpIcon />}
-        </button>
+        {pending && onStop ? (
+          <button type="button" className="send-button" onClick={onStop} aria-label="Stop generating">
+            <StopIcon />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="send-button"
+            disabled={!canSend}
+            aria-label={pending ? "Waiting for answer" : "Send"}
+          >
+            {pending ? <span className="spinner spinner--light" aria-hidden="true" /> : <ArrowUpIcon />}
+          </button>
+        )}
       </div>
       <p className="composer__hint" id="composer-hint">
         <span>Enter to send · Shift+Enter for a new line</span>

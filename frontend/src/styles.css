@@ -1256,3 +1256,22 @@ button.cite:hover {
   font-size: 0.8rem;
   color: var(--muted);
 }
+
+.cite--pending {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.streaming-stage {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.streaming-stage .spinner {
+  width: 12px;
+  height: 12px;
+}

@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, type ChatResponse } from "../api";
+import { api, ApiError, type ChatResponse, type StreamStage } from "../api";
 import { isProcessing, type DocumentsState } from "../useDocuments";
 import { AnswerView } from "./AnswerView";
 import { Composer } from "./Composer";
 import { AlertIcon, BrandMark, RetryIcon } from "./Icons";
+import { Markdown } from "./Markdown";
 
 export type ChatMessage = { role: "user"; text: string } | { role: "assistant"; response: ChatResponse };
+
+const STAGE_LABEL: Record<StreamStage, string> = {
+  searching: "Searching your documents…",
+  writing: "Writing the answer…",
+  checking: "Checking sources and safety…",
+};
+
+const WITHDRAWN_NOTE =
+  "The draft shown while writing was withdrawn because it didn't pass the final checks.";
+
+const NO_CITATIONS = new Set<string>();
 
 const EXAMPLES = [
   "What happens if a CronJob misses more than 100 schedules?",
@@ -48,6 +60,8 @@ export function ChatView({
   const [failure, setFailure] = useState<{ text: string; question: string } | null>(null);
   const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
   const [uploadErrors, setUploadErrors] = useState<string[]>([]);
+  const [live, setLive] = useState<{ stage: StreamStage; text: string } | null>(null);
+  const controller = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => setMessages(initialMessages), [initialMessages]);
@@ -55,7 +69,9 @@ export function ChatView({
 
   useEffect(() => {
     end.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
-  }, [messages.length, pending, failure]);
+  }, [messages.length, pending, failure, live?.text.length]);
+
+  useEffect(() => () => controller.current?.abort(), []);
 
   const ask = async (question: string) => {
     const text = question.trim();
@@ -64,9 +80,27 @@ export function ChatView({
     setMessages((current) => [...current, { role: "user", text }]);
     setDraft("");
     setPending(true);
+    setLive({ stage: "searching", text: "" });
+    const abort = new AbortController();
+    controller.current = abort;
+    let streamed = "";
     try {
-      const response = await api.ask(text, currentId);
-      setMessages((current) => [...current, { role: "assistant", response }]);
+      const response = await api.askStream(
+        text,
+        currentId,
+        (event) => {
+          if (event.type === "status") setLive((current) => ({ stage: event.stage, text: current?.text ?? "" }));
+          if (event.type === "delta") {
+            streamed += event.text;
+            setLive((current) => ({ stage: current?.stage ?? "writing", text: streamed }));
+          }
+        },
+        abort.signal,
+      );
+      const withdrawn =
+        streamed.trim().length > 0 && !["answered", "general_knowledge", "needs_clarification"].includes(response.status);
+      const final = withdrawn ? { ...response, warnings: [...response.warnings, WITHDRAWN_NOTE] } : response;
+      setMessages((current) => [...current, { role: "assistant", response: final }]);
       if (response.conversation_id) {
         setCurrentId(response.conversation_id);
         onSaved(response.conversation_id);
@@ -74,15 +108,24 @@ export function ChatView({
     } catch (err) {
       // Nothing was saved on the server, so the optimistic message is removed again.
       setMessages((current) => current.slice(0, -1));
+      const stopped = err instanceof ApiError && err.code === "aborted";
       setFailure({
-        text: err instanceof ApiError ? err.message : "Something went wrong. Please try again.",
+        text: stopped
+          ? "Stopped."
+          : err instanceof ApiError
+            ? err.message
+            : "Something went wrong. Please try again.",
         question: text,
       });
       setDraft((current) => current || text);
     } finally {
+      controller.current = null;
+      setLive(null);
       setPending(false);
     }
   };
+
+  const stop = () => controller.current?.abort();
 
   const attach = async (files: File[]) => {
     setUploadErrors([]);
@@ -149,14 +192,24 @@ export function ChatView({
         )}
         {pending && (
           <div className="message message--assistant">
-            <p className="thinking">
-              <span className="dots" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-              </span>
-              Thinking and checking sources…
-            </p>
+            {live?.text ? (
+              <div className="answer answer--streaming">
+                <Markdown text={live.text} citationIds={NO_CITATIONS} onCitation={() => {}} pending />
+                <p className="streaming-stage" role="status">
+                  <span className="spinner" aria-hidden="true" />
+                  {STAGE_LABEL[live.stage]}
+                </p>
+              </div>
+            ) : (
+              <p className="thinking" role="status">
+                <span className="dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                {STAGE_LABEL[live?.stage ?? "searching"]}
+              </p>
+            )}
           </div>
         )}
         {failure && (
@@ -201,6 +254,7 @@ export function ChatView({
           attachments={attachments}
           uploadErrors={uploadErrors}
           onAttach={(files) => void attach(files)}
+          onStop={stop}
         />
       </div>
     </div>
