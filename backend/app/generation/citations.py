@@ -68,8 +68,7 @@ def validate_answer(generated: GeneratedAnswer, chunks: list[RetrievedChunk]) ->
 
     answer = generated.answer
     for marker in invalid:
-        answer = answer.replace(f"[{marker}]", "")
-    answer = re.sub(r"[ \t]+([.,;:!?])", r"\1", re.sub(r"[ \t]{2,}", " ", answer)).strip()
+        answer = re.sub(rf"[ \t]*\[{marker}\]", "", answer)
     answer, removed_tail = strip_uncited_tail(answer)
 
     quotes: dict[str, str] = {}

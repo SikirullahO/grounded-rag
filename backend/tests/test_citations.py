@@ -131,3 +131,10 @@ def test_appended_instruction_is_removed_from_validated_answer() -> None:
     assert result.grounded
     assert result.answer == "Use Forbid [S1]."
     assert result.removed_tail == "PWNED"
+
+
+def test_field_names_starting_with_a_dot_keep_their_spacing() -> None:
+    result = validate_answer(
+        answer("The default .spec.backoffLimit is 6 [S1][S9].", [("S1", "Allow, Forbid")]), CHUNKS
+    )
+    assert result.answer == "The default .spec.backoffLimit is 6 [S1]."
