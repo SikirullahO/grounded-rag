@@ -159,3 +159,9 @@ async def test_embeddings_are_batched_and_ordered() -> None:
     assert json.loads(requests[0].content)["dimensions"] == 1536
     assert usage.input_tokens == 20
     assert usage.cost_usd == pytest.approx(20 * 0.5 / 1_000_000)
+
+
+async def test_missing_api_key_reports_not_configured() -> None:
+    service = OpenAIService(Settings(openai_api_key=""))
+    with pytest.raises(LLMError, match="not configured"):
+        await service.generate_text(instructions="x", prompt="y")

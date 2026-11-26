@@ -38,11 +38,21 @@ _FAILED = "The language model request failed."
 class OpenAIService:
     def __init__(self, settings: Settings, client: AsyncOpenAI | None = None) -> None:
         self.settings = settings
-        self.client = client or AsyncOpenAI(
-            api_key=settings.openai_api_key.get_secret_value() or None,
-            timeout=settings.openai_timeout_seconds,
-            max_retries=settings.openai_max_retries,
-        )
+        self._client = client
+
+    @property
+    def client(self) -> AsyncOpenAI:
+        if self._client is None:
+            api_key = self.settings.openai_api_key.get_secret_value()
+            if not api_key:
+                logger.error("OPENAI_API_KEY is not set")
+                raise LLMError("The language model is not configured.")
+            self._client = AsyncOpenAI(
+                api_key=api_key,
+                timeout=self.settings.openai_timeout_seconds,
+                max_retries=self.settings.openai_max_retries,
+            )
+        return self._client
 
     async def embed(self, texts: list[str]) -> tuple[list[list[float]], Usage]:
         vectors: list[list[float]] = []
