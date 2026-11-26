@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pydantic import BaseModel
 
 from app.config import Settings
-from app.llm.client import LLMError, Usage
+from app.llm.client import LLMError, ModerationResult, Usage
 from app.models import EMBEDDING_DIMENSIONS
 
 _TOKEN = re.compile(r"[a-z0-9]+")
@@ -34,10 +34,27 @@ class FakeLLM:
         self.embed_error: LLMError | None = None
         self.generate_error: LLMError | None = None
         self.calls: list[tuple[str, str]] = []
+        # Substring (lower-case) -> moderation categories returned for texts containing it.
+        self.moderation_rules: dict[str, set[str]] = {}
+        self.moderation_error: LLMError | None = None
 
     def _usage(self, input_tokens: int, output_tokens: int) -> Usage:
         cost = (input_tokens * 0.25 + output_tokens * 2.0) / 1_000_000
         return Usage("fake-model", input_tokens, output_tokens, cost)
+
+    async def moderate(self, texts: list[str]) -> list[ModerationResult]:
+        self.calls.append(("moderate", f"{len(texts)} texts"))
+        if self.moderation_error:
+            raise self.moderation_error
+        results = []
+        for text in texts:
+            categories: set[str] = set()
+            for needle, cats in self.moderation_rules.items():
+                if needle in text.lower():
+                    categories |= cats
+            scores = {name: 0.9 for name in categories}
+            results.append(ModerationResult(bool(categories), frozenset(categories), scores))
+        return results
 
     async def embed(self, texts: list[str]) -> tuple[list[list[float]], Usage]:
         self.calls.append(("embed", f"{len(texts)} texts"))

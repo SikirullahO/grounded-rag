@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     chat_reasoning_effort: str = "low"
     chat_max_output_tokens: int = 3000
     embedding_model: str = "text-embedding-3-small"
+    moderation_model: str = "omni-moderation-latest"
+    # When moderation is unavailable: refuse (True) or continue with prompt-level rules only.
+    moderation_fail_closed: bool = True
+    # Redact emails and phone numbers in uploads too (high-risk identifiers are always redacted).
+    redact_contact_details: bool = False
     embedding_batch_size: int = 96
 
     # USD per 1M tokens; keep in sync with the provider's published pricing.

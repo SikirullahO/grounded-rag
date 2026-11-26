@@ -165,3 +165,41 @@ async def test_missing_api_key_reports_not_configured() -> None:
     service = OpenAIService(Settings(openai_api_key=""))
     with pytest.raises(LLMError, match="not configured"):
         await service.generate_text(instructions="x", prompt="y")
+
+
+def moderation_body(flags: list[dict[str, bool]]) -> dict:
+    names = ["illicit", "illicit/violent", "self-harm/intent", "sexual/minors", "violence"]
+    return {
+        "id": "modr_1",
+        "model": "omni-moderation-latest",
+        "results": [
+            {
+                "flagged": any(flag.values()),
+                "categories": {name: flag.get(name, False) for name in names},
+                "category_scores": {name: 0.9 if flag.get(name) else 0.01 for name in names},
+                "category_applied_input_types": {name: ["text"] for name in names},
+            }
+            for flag in flags
+        ],
+    }
+
+
+async def test_moderation_returns_flagged_category_names() -> None:
+    service, requests = make_service(
+        lambda r: httpx.Response(
+            200, json=moderation_body([{"illicit": True, "illicit/violent": True}, {}])
+        )
+    )
+    results = await service.moderate(["how are bombs made", "what is a pod"])
+    assert results[0].flagged and {"illicit", "illicit/violent"} <= results[0].categories
+    assert results[0].scores["illicit/violent"] == pytest.approx(0.9)
+    assert not results[1].flagged and not results[1].categories
+    sent = json.loads(requests[0].content)
+    assert sent["model"] == "omni-moderation-latest"
+
+
+async def test_moderation_outage_raises_retryable_error() -> None:
+    service, _ = make_service(lambda r: httpx.Response(503, json={"error": {"message": "down"}}))
+    with pytest.raises(LLMError) as excinfo:
+        await service.moderate(["hello"])
+    assert excinfo.value.retryable

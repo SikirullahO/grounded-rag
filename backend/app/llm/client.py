@@ -31,6 +31,15 @@ class Usage:
     cost_usd: float
 
 
+@dataclass(frozen=True)
+class ModerationResult:
+    flagged: bool
+    categories: frozenset[str]
+    scores: dict[str, float]
+
+
+MODERATION_BATCH = 32
+
 _UNAVAILABLE = "The language model is temporarily unavailable. Please try again shortly."
 _FAILED = "The language model request failed."
 
@@ -53,6 +62,28 @@ class OpenAIService:
                 max_retries=self.settings.openai_max_retries,
             )
         return self._client
+
+    async def moderate(self, texts: list[str]) -> list[ModerationResult]:
+        """Classify texts with the moderation model (free of charge; no usage is recorded)."""
+        results: list[ModerationResult] = []
+        for start in range(0, len(texts), MODERATION_BATCH):
+            response = await self._call(
+                self.client.moderations.create(
+                    model=self.settings.moderation_model,
+                    input=texts[start : start + MODERATION_BATCH],
+                )
+            )
+            for result in response.results:
+                categories = result.categories.model_dump(by_alias=True)
+                scores = result.category_scores.model_dump(by_alias=True)
+                results.append(
+                    ModerationResult(
+                        flagged=result.flagged,
+                        categories=frozenset(name for name, hit in categories.items() if hit),
+                        scores={k: float(v) for k, v in scores.items() if v is not None},
+                    )
+                )
+        return results
 
     async def embed(self, texts: list[str]) -> tuple[list[list[float]], Usage]:
         vectors: list[list[float]] = []
