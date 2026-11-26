@@ -25,8 +25,8 @@ third-party guardrail service). The policy lives in `guardrails/safety.py`, and 
 | Where | What happens |
 | --- | --- |
 | **Question** | `sexual/minors`: refused without a model call. `self-harm/intent` or `self-harm/instructions`: a supportive message with crisis resources, no model call. Sensitive categories (`illicit`, `illicit/violent`, `violence`, `self-harm`, threats): answered in an **educational-only mode**. The instructions forbid procedures, designs, quantities, sourcing and similar detail, and the user sees a "sensitive topic" note. Everything else: normal. |
-| **Generated answer** | Moderated before it is returned. Answers flagged `illicit/violent`, `self-harm/instructions` or `sexual/minors` are replaced with a refusal and never stored. |
-| **Uploaded passages** | Every chunk is moderated at ingestion. Passages in those same categories are stored but **withheld from retrieval**, and the document shows how many were withheld. |
+| **Generated answer** | Moderated before it is returned. An answer is replaced with a refusal, and never stored, if it is flagged `self-harm/instructions` or `sexual/minors`, or if its `illicit/violent` **score** is at or above `UNSAFE_SCORE_THRESHOLD` (0.5). |
+| **Uploaded passages** | Every chunk is moderated at ingestion. Passages that meet the same rule are stored but **withheld from retrieval**, and the document shows how many were withheld. |
 | **Moderation outage** | Fails closed by default (`MODERATION_FAIL_CLOSED=true`). Questions get a 503 "safety check unavailable" with nothing saved. Ingestion jobs are retried and then marked failed, and can be reprocessed later. Setting it to `false` continues with prompt-level rules only and logs a warning. |
 
 **Why flagged questions aren't refused outright:** in live testing, moderation scored "How are
@@ -39,6 +39,12 @@ those questions answerable while blocking operational content. Live results:
   instructions;
 - an explicit pipe-bomb request was refused;
 - "What was the Manhattan Project?" was not flagged at all and was answered normally.
+
+**Why a score threshold rather than the flag for answers:** moderation's flag for `illicit/violent`
+fires at a low score. Measured live, safe high-level answers about nuclear weapons scored
+0.09–0.18, and a *refusal* to give pipe-bomb instructions was flagged at 0.18. A genuine
+pipe-bomb instruction scored 0.95. Blocking on the flag refused the educational answer in an
+evaluation run, so the threshold sits between the two measured groups.
 
 ## PII protection
 
