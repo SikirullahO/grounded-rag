@@ -139,7 +139,9 @@ async def chat(
 
     citations = citations_out(result)
     if conversation is None:
-        conversation = Conversation(id=uuid.uuid4(), guest_id=guest_id, title=title_from(question))
+        conversation = Conversation(
+            id=uuid.uuid4(), guest_id=guest_id, title=title_from(result.question)
+        )
         session.add(conversation)
         await session.flush()
     touch(conversation)

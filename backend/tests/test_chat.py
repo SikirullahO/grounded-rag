@@ -246,6 +246,8 @@ async def test_pii_in_question_is_redacted_before_model_and_storage(ready_client
     assert all("4111" not in prompt for _, prompt in fake_llm.calls)
     stored = (await db.scalars(select(Message.content).where(Message.role == "user"))).all()
     assert stored and "4111" not in stored[0] and "[REDACTED CARD NUMBER]" in stored[0]
+    titles = (await db.scalars(select(Conversation.title))).all()
+    assert titles and all("4111" not in title for title in titles)
 
 
 async def test_pii_in_general_answer_is_redacted(ready_client, fake_llm) -> None:
