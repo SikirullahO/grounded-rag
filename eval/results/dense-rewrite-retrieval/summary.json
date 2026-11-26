@@ -1,0 +1,42 @@
+{
+  "run": "dense-rewrite-retrieval",
+  "experiment": "dense-rewrite",
+  "created_at": "2026-11-26T09:15:43+00:00",
+  "git_commit": "cc9eb8c",
+  "dataset": {
+    "path": "eval/datasets/kubernetes_qa.json",
+    "sha256": "971e5209b0d555f9",
+    "questions": 58
+  },
+  "config": {
+    "mode": "dense",
+    "top_k": "5",
+    "candidates": "20",
+    "rrf_k": "60",
+    "min_relevance": "0.0",
+    "use_query_rewrite": "True",
+    "use_hyde": "False",
+    "chat_model": "gpt-5-mini",
+    "chat_reasoning_effort": "low",
+    "embedding_model": "text-embedding-3-small",
+    "chunk_size_tokens": 512,
+    "chunk_overlap_tokens": 50,
+    "judge_model": null,
+    "retrieval_only": true
+  },
+  "questions": 58,
+  "errors": 0,
+  "retrieval": {
+    "evaluated": 49,
+    "k": 5,
+    "recall@1": 0.5952380952380952,
+    "recall@3": 0.8469387755102041,
+    "recall@5": 0.9183673469387755,
+    "precision@5": 0.20816326530612247,
+    "mrr": 0.7693877551020408,
+    "hit@5": 0.9387755102040817
+  },
+  "cost_usd": {
+    "system_total": 0.00041
+  }
+}

@@ -11,6 +11,13 @@ EXPERIMENTS: dict[str, dict] = {
         "use_hyde": False,
         "min_relevance": 0.0,
     },
+    "dense-rewrite": {
+        "mode": RetrievalMode.DENSE,
+        "top_k": 5,
+        "use_query_rewrite": True,
+        "use_hyde": False,
+        "min_relevance": 0.0,
+    },
     "keyword": {
         "mode": RetrievalMode.KEYWORD,
         "top_k": 5,

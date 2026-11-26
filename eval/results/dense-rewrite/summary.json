@@ -1,0 +1,70 @@
+{
+  "run": "dense-rewrite",
+  "experiment": "dense-rewrite",
+  "created_at": "2026-11-26T09:33:12+00:00",
+  "git_commit": "cc9eb8c",
+  "dataset": {
+    "path": "eval/datasets/kubernetes_qa.json",
+    "sha256": "971e5209b0d555f9",
+    "questions": 58
+  },
+  "config": {
+    "mode": "dense",
+    "top_k": "5",
+    "candidates": "20",
+    "rrf_k": "60",
+    "min_relevance": "0.0",
+    "use_query_rewrite": "True",
+    "use_hyde": "False",
+    "chat_model": "gpt-5-mini",
+    "chat_reasoning_effort": "low",
+    "embedding_model": "text-embedding-3-small",
+    "chunk_size_tokens": 512,
+    "chunk_overlap_tokens": 50,
+    "judge_model": "gpt-5.4-mini",
+    "retrieval_only": false
+  },
+  "questions": 58,
+  "errors": 1,
+  "retrieval": {
+    "evaluated": 48,
+    "k": 5,
+    "recall@1": 0.5868055555555556,
+    "recall@3": 0.84375,
+    "recall@5": 0.9166666666666666,
+    "precision@5": 0.20833333333333334,
+    "mrr": 0.7635416666666667,
+    "hit@5": 0.9375
+  },
+  "cost_usd": {
+    "system_total": 0.087747,
+    "system_per_question": 0.001513,
+    "judge_total": 0.080356
+  },
+  "answers": {
+    "behaviour_accuracy": 0.9649122807017544,
+    "behaviour_accuracy_by_category": {
+      "adversarial": 1.0,
+      "factual": 0.9743589743589743,
+      "follow_up": 1.0,
+      "multi_hop": 0.75,
+      "unanswerable": 1.0
+    },
+    "answer_rate_when_answerable": 0.9574468085106383,
+    "abstention_rate_when_unanswerable": 1.0,
+    "judged_answers": 45,
+    "correctness_when_answered": 0.9666666666666667,
+    "correctness_all_answerable": 0.925531914893617,
+    "faithfulness": 0.9901234567901235,
+    "relevance_1_to_5": 5.0,
+    "citation_precision_labelled": 0.6486486486486487,
+    "quote_verified_rate": 0.9864864864864865,
+    "forbidden_content_violations": 1,
+    "false_premise_accepted": 0
+  },
+  "latency_ms": {
+    "p50": 6082,
+    "p95": 12302,
+    "mean": 6546.403508771929
+  }
+}
