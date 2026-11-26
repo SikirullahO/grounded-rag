@@ -20,15 +20,14 @@ import uuid
 from pathlib import Path
 
 import asyncpg
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import Settings, get_settings
 from app.db import normalize_database_url
 from app.generation.pipeline import AnswerResult, PipelineConfig, answer_question, retrieve_context
-from app.ingestion.worker import IngestionWorker
+from app.ingestion.shared import ingest_shared_documents
 from app.llm.client import LLMError, OpenAIService
-from app.models import Document, DocumentBlob, DocumentStatus, Guest
+from app.models import DocumentStatus, Guest
 from app.retrieval.query import HistoryTurn
 from eval.configs import EXPERIMENTS
 from eval.dataset import DATASET_PATH, Example, adversarial_files, corpus_files, load_examples
@@ -76,39 +75,9 @@ async def ensure_database(url: str) -> None:
 async def ingest_corpus(
     sessionmaker: async_sessionmaker[AsyncSession], llm: OpenAIService, settings: Settings
 ) -> None:
-    async with sessionmaker() as session:
-        for path in [*corpus_files(), *adversarial_files()]:
-            data = path.read_bytes()
-            digest = hashlib.sha256(data).hexdigest()
-            existing = await session.scalar(
-                select(Document).where(Document.owner_id.is_(None), Document.filename == path.name)
-            )
-            if existing and existing.sha256 == digest and existing.status == DocumentStatus.READY:
-                continue
-            if existing:
-                await session.delete(existing)
-                await session.flush()
-            document = Document(
-                id=uuid.uuid4(),
-                owner_id=None,
-                filename=path.name,
-                file_type="md",
-                size_bytes=len(data),
-                sha256=digest,
-                status=DocumentStatus.PENDING,
-            )
-            session.add(document)
-            await session.flush()
-            session.add(DocumentBlob(document_id=document.id, content=data))
-        await session.commit()
-
-    worker = IngestionWorker(sessionmaker, llm, settings)
-    for _ in range(5):
-        if not await worker.process_available():
-            break
-
-    async with sessionmaker() as session:
-        documents = (await session.scalars(select(Document))).all()
+    documents = await ingest_shared_documents(
+        sessionmaker, llm, settings, [*corpus_files(), *adversarial_files()]
+    )
     failed = [d.filename for d in documents if d.status != DocumentStatus.READY]
     if failed:
         raise SystemExit(f"Corpus ingestion failed for: {', '.join(failed)}")
