@@ -1,98 +1,139 @@
 import { useState } from "react";
 import type { ChatResponse, Citation } from "../api";
+import { AlertIcon, CheckIcon, ChevronIcon, CopyIcon } from "./Icons";
+import { Markdown } from "./Markdown";
 
-const MARKER = /\[(S\d+)\]/g;
-
-export function splitAnswer(answer: string): Array<string | { citation: string }> {
-  const parts: Array<string | { citation: string }> = [];
-  let last = 0;
-  for (const match of answer.matchAll(MARKER)) {
-    if (match.index > last) parts.push(answer.slice(last, match.index));
-    parts.push({ citation: match[1] });
-    last = match.index + match[0].length;
-  }
-  if (last < answer.length) parts.push(answer.slice(last));
-  return parts;
+function sourceName(citation: Citation): string {
+  return citation.title || citation.filename;
 }
 
-function sourceLabel(citation: Citation): string {
-  const name = citation.title || citation.filename;
-  return citation.page ? `${name}, p. ${citation.page}` : name;
-}
-
-function CitationCard({ citation, open, onToggle }: { citation: Citation; open: boolean; onToggle: () => void }) {
+function SourceCard({ citation, open, onToggle }: { citation: Citation; open: boolean; onToggle: () => void }) {
+  const panelId = `source-panel-${citation.id}`;
   return (
-    <li className={`citation${open ? " citation--open" : ""}`} id={`citation-${citation.id}`}>
-      <button type="button" className="citation__header" onClick={onToggle} aria-expanded={open}>
-        <span className="citation__id">{citation.id}</span>
-        <span className="citation__source">{sourceLabel(citation)}</span>
-        {citation.heading && <span className="citation__section">{citation.heading}</span>}
+    <li className={`source${open ? " source--open" : ""}`} id={`source-${citation.id}`}>
+      <button
+        type="button"
+        className="source__header"
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls={panelId}
+      >
+        <span className="source__id">{citation.id}</span>
+        <span className="source__name">{sourceName(citation)}</span>
+        <span className="source__meta">
+          {[citation.page ? `p. ${citation.page}` : null, citation.heading !== sourceName(citation) ? citation.heading : null]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+        <ChevronIcon size={16} className="source__chevron" />
       </button>
-      {citation.quote && <blockquote className="citation__quote">“{citation.quote}”</blockquote>}
       {open && (
-        <pre className="citation__passage" aria-label={`Passage from ${citation.filename}`}>
-          {citation.passage}
-        </pre>
+        <div className="source__body" id={panelId}>
+          {citation.title && citation.title !== citation.filename && (
+            <p className="source__file">{citation.filename}</p>
+          )}
+          {citation.quote ? (
+            <blockquote className="source__quote">“{citation.quote}”</blockquote>
+          ) : (
+            <p className="source__note">No verified quote for this source; the full passage is shown below.</p>
+          )}
+          <p className="source__label">Retrieved passage</p>
+          <pre className="source__passage">{citation.passage}</pre>
+        </div>
       )}
     </li>
   );
 }
 
-export function AnswerView({ response }: { response: ChatResponse }) {
-  const [openId, setOpenId] = useState<string | null>(null);
-  const cited = new Set(response.citations.map((c) => c.id));
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <button type="button" className="icon-button" onClick={() => void copy()} aria-label="Copy answer">
+      {copied ? <CheckIcon size={16} /> : <CopyIcon size={16} />}
+    </button>
+  );
+}
 
-  const focusCitation = (id: string) => {
+export function AnswerView({ response, question }: { response: ChatResponse; question?: string }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const citationIds = new Set(response.citations.map((c) => c.id));
+
+  const showSource = (id: string) => {
     setOpenId(id);
-    document.getElementById(`citation-${id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    window.requestAnimationFrame(() =>
+      document.getElementById(`source-${id}`)?.scrollIntoView?.({ behavior: "smooth", block: "nearest" }),
+    );
   };
 
   if (response.status !== "answered") {
-    const label = response.status === "refused" ? "Declined" : "Not enough evidence";
+    const refused = response.status === "refused";
     return (
-      <div className={`answer answer--${response.status}`}>
-        <span className="answer__badge">{label}</span>
-        <p>{response.answer}</p>
+      <div className={`notice notice--${refused ? "refused" : "insufficient"}`} role="status">
+        <AlertIcon size={18} />
+        <div>
+          <p className="notice__title">{refused ? "Request declined" : "Not enough evidence"}</p>
+          <p>{response.answer}</p>
+          {!refused && (
+            <p className="notice__hint">
+              Searched {response.retrieved_count} passage{response.retrieved_count === 1 ? "" : "s"}. Try
+              rephrasing, or upload a document that covers this topic.
+            </p>
+          )}
+        </div>
       </div>
     );
   }
 
+  const rewritten =
+    question && response.search_query && response.search_query.trim() !== question.trim()
+      ? response.search_query
+      : null;
+
   return (
     <div className="answer">
-      <p className="answer__text">
-        {splitAnswer(response.answer).map((part, index) =>
-          typeof part === "string" ? (
-            <span key={index}>{part}</span>
-          ) : cited.has(part.citation) ? (
-            <button
-              key={index}
-              type="button"
-              className="marker"
-              onClick={() => focusCitation(part.citation)}
-              aria-label={`Show source ${part.citation}`}
-            >
-              {part.citation}
-            </button>
-          ) : null,
-        )}
-      </p>
+      <Markdown text={response.answer} citationIds={citationIds} onCitation={showSource} />
       {response.warnings.map((warning) => (
         <p key={warning} className="answer__warning" role="note">
-          {warning}
+          <AlertIcon size={15} /> {warning}
         </p>
       ))}
-      {response.citations.length > 0 && (
-        <ol className="citations" aria-label="Sources">
-          {response.citations.map((citation) => (
-            <CitationCard
-              key={citation.id}
-              citation={citation}
-              open={openId === citation.id}
-              onToggle={() => setOpenId(openId === citation.id ? null : citation.id)}
-            />
-          ))}
-        </ol>
-      )}
+      <div className="answer__sources">
+        {response.citations.length > 0 ? (
+          <>
+            <p className="answer__sources-title">
+              Sources <span className="muted">({response.citations.length})</span>
+            </p>
+            <ol className="sources" aria-label="Sources">
+              {response.citations.map((citation) => (
+                <SourceCard
+                  key={citation.id}
+                  citation={citation}
+                  open={openId === citation.id}
+                  onToggle={() => setOpenId(openId === citation.id ? null : citation.id)}
+                />
+              ))}
+            </ol>
+          </>
+        ) : (
+          <p className="muted small">No source details were returned for this answer.</p>
+        )}
+      </div>
+      <div className="answer__footer">
+        <CopyButton text={response.answer} />
+        <span className="muted small">
+          {rewritten ? <>Searched for “{rewritten}” · </> : null}
+          {(response.latency_ms / 1000).toFixed(1)} s
+        </span>
+      </div>
     </div>
   );
 }
