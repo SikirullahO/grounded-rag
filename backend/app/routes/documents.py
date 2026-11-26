@@ -2,7 +2,7 @@ import hashlib
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +12,7 @@ from app.auth import current_guest
 from app.config import Settings, get_settings
 from app.db import get_session
 from app.deps import get_rate_limiter
-from app.errors import AppError, Forbidden, InvalidInput, NotFound, QuotaExceeded
+from app.errors import AppError, Conflict, Forbidden, NotFound, QuotaExceeded
 from app.guardrails.rate_limit import RateLimiter
 from app.guardrails.uploads import UploadRejected, validate_upload
 from app.models import Document, DocumentBlob, DocumentStatus, Guest
@@ -33,9 +33,12 @@ class DocumentOut(BaseModel):
     chunk_count: int | None
     shared: bool
     created_at: datetime
+    pii_redactions: dict[str, int] = {}
+    withheld_chunks: int = 0
+    already_uploaded: bool = False
 
     @classmethod
-    def of(cls, document: Document) -> "DocumentOut":
+    def of(cls, document: Document, already_uploaded: bool = False) -> "DocumentOut":
         return cls(
             id=document.id,
             filename=document.filename,
@@ -48,6 +51,9 @@ class DocumentOut(BaseModel):
             chunk_count=document.chunk_count,
             shared=document.owner_id is None,
             created_at=document.created_at,
+            pii_redactions=document.pii_redactions or {},
+            withheld_chunks=document.withheld_chunks or 0,
+            already_uploaded=already_uploaded,
         )
 
 
@@ -91,6 +97,7 @@ async def get_document(
 @router.post("", response_model=DocumentOut, status_code=status.HTTP_201_CREATED)
 async def upload_document(
     request: Request,
+    response: Response,
     file: UploadFile = File(...),
     guest: Guest = Depends(current_guest),
     session: AsyncSession = Depends(get_session),
@@ -98,8 +105,27 @@ async def upload_document(
     limiter: RateLimiter = Depends(get_rate_limiter),
 ) -> DocumentOut:
     limiter.hit(f"upload:{guest.id}", settings.rate_limit_per_minute, 60)
-    await ensure_guest_quota(session, guest.id, "upload", settings.daily_uploads_per_guest)
+    data = await file.read(settings.max_upload_bytes + 1)
+    try:
+        upload = validate_upload(file.filename, data, settings.max_upload_bytes)
+    except UploadRejected as exc:
+        raise UnsupportedUpload(str(exc)) from exc
 
+    digest = hashlib.sha256(data).hexdigest()
+    existing = await session.scalar(
+        select(Document).where(Document.owner_id == guest.id, Document.sha256 == digest)
+    )
+    if existing is not None:
+        # Same content uploaded again: reuse the document instead of duplicating its chunks.
+        response.status_code = status.HTTP_200_OK
+        if existing.status == DocumentStatus.FAILED:
+            await _store_original(session, existing.id, data)
+            _queue_for_processing(existing)
+            await session.commit()
+            request.app.state.worker.wake()
+        return DocumentOut.of(existing, already_uploaded=True)
+
+    await ensure_guest_quota(session, guest.id, "upload", settings.daily_uploads_per_guest)
     owned = await session.scalar(
         select(func.count()).select_from(Document).where(Document.owner_id == guest.id)
     )
@@ -108,23 +134,6 @@ async def upload_document(
             f"You can keep up to {settings.max_documents_per_guest} documents. "
             "Delete one to upload another."
         )
-
-    data = await file.read(settings.max_upload_bytes + 1)
-    try:
-        upload = validate_upload(file.filename, data, settings.max_upload_bytes)
-    except UploadRejected as exc:
-        raise UnsupportedUpload(str(exc)) from exc
-
-    digest = hashlib.sha256(data).hexdigest()
-    duplicate = await session.scalar(
-        select(Document).where(
-            Document.owner_id == guest.id,
-            Document.sha256 == digest,
-            Document.status != DocumentStatus.FAILED,
-        )
-    )
-    if duplicate is not None:
-        raise InvalidInput(f"This file is already uploaded as '{duplicate.filename}'.")
 
     document = Document(
         id=uuid.uuid4(),
@@ -143,6 +152,45 @@ async def upload_document(
 
     request.app.state.worker.wake()
     return DocumentOut.of(document)
+
+
+@router.post("/{document_id}/reprocess", response_model=DocumentOut)
+async def reprocess_document(
+    request: Request,
+    document_id: uuid.UUID,
+    guest: Guest = Depends(current_guest),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+    limiter: RateLimiter = Depends(get_rate_limiter),
+) -> DocumentOut:
+    """Re-run ingestion from the stored original, e.g. after a failure."""
+    limiter.hit(f"upload:{guest.id}", settings.rate_limit_per_minute, 60)
+    document = await get_visible_document(session, guest, document_id)
+    if document.owner_id is None:
+        raise Forbidden("Shared demo documents cannot be reprocessed.")
+    if document.status in (DocumentStatus.PENDING, DocumentStatus.PROCESSING):
+        raise Conflict("This document is already being processed.")
+    if await session.get(DocumentBlob, document.id) is None:
+        raise Conflict("The original file is no longer stored. Please upload it again.")
+    _queue_for_processing(document)
+    await session.commit()
+    request.app.state.worker.wake()
+    return DocumentOut.of(document)
+
+
+def _queue_for_processing(document: Document) -> None:
+    document.status = DocumentStatus.PENDING
+    document.error = None
+    document.attempts = 0
+    document.processing_started_at = None
+
+
+async def _store_original(session: AsyncSession, document_id: uuid.UUID, data: bytes) -> None:
+    blob = await session.get(DocumentBlob, document_id)
+    if blob is None:
+        session.add(DocumentBlob(document_id=document_id, content=data))
+    else:
+        blob.content = data
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)

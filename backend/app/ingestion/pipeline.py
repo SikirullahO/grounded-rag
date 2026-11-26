@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import uuid
+from collections import Counter
 from datetime import UTC, datetime
 
 from sqlalchemy import delete
@@ -8,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.errors import ServiceUnavailable
+from app.guardrails.pii import ALL_TYPES, HIGH_RISK, redact_pii
+from app.guardrails.safety import withhold_passage
 from app.ingestion.chunking import TextChunk, chunk_sections
 from app.ingestion.parsers import DocumentParseError, ParsedDocument, parse_document
 from app.llm.client import LLMError, OpenAIService
@@ -35,12 +38,18 @@ def embedding_input(title: str | None, chunk: TextChunk) -> str:
 
 def _parse_and_chunk(
     data: bytes, file_type: str, settings: Settings
-) -> tuple[ParsedDocument, list[TextChunk]]:
+) -> tuple[ParsedDocument, list[TextChunk], Counter[str]]:
+    """Parse, redact PII before anything is stored or embedded, then chunk."""
     parsed = parse_document(data, file_type, settings.max_pages_per_document)
+    kinds = ALL_TYPES if settings.redact_contact_details else HIGH_RISK
+    redactions: Counter[str] = Counter()
+    for section in parsed.sections:
+        section.text, counts = redact_pii(section.text, kinds)
+        redactions += counts
     chunks = chunk_sections(
         parsed.sections, settings.chunk_size_tokens, settings.chunk_overlap_tokens
     )
-    return parsed, chunks
+    return parsed, chunks, redactions
 
 
 async def ingest_document(
@@ -48,10 +57,12 @@ async def ingest_document(
 ) -> None:
     blob = await session.get(DocumentBlob, document.id)
     if blob is None:
-        raise IngestionFailed("The uploaded file is no longer available. Please upload it again.")
+        raise IngestionFailed(
+            "The original file is not available for processing. Please upload it again."
+        )
 
     try:
-        parsed, chunks = await asyncio.to_thread(
+        parsed, chunks, redactions = await asyncio.to_thread(
             _parse_and_chunk, blob.content, document.file_type, settings
         )
     except DocumentParseError as exc:
@@ -68,6 +79,7 @@ async def ingest_document(
     title = parsed.title or document.filename
     try:
         await ensure_budget_available(session, settings)
+        moderation = await llm.moderate([chunk.text for chunk in chunks])
         vectors, usage = await llm.embed([embedding_input(title, chunk) for chunk in chunks])
     except ServiceUnavailable as exc:
         raise IngestionFailed(exc.message) from exc
@@ -86,15 +98,20 @@ async def ingest_document(
             token_count=chunk.token_count,
             content_hash=chunk.content_hash,
             embedding=vector,
+            withheld=withhold_passage(verdict),
+            moderation_flags=sorted(verdict.categories),
         )
-        for chunk, vector in zip(chunks, vectors, strict=True)
+        for chunk, vector, verdict in zip(chunks, vectors, moderation, strict=True)
     )
+    withheld = sum(withhold_passage(verdict) for verdict in moderation)
     document.title = title[:500]
     document.page_count = parsed.page_count
     document.chunk_count = len(chunks)
+    document.withheld_chunks = withheld
+    document.pii_redactions = dict(redactions)
     document.status = DocumentStatus.READY
     document.error = None
-    await session.delete(blob)
+    blob.extracted_text = "\n\n".join(section.text for section in parsed.sections)
     await session.commit()
 
 
@@ -130,9 +147,9 @@ async def _mark_failure(
         document.status = DocumentStatus.PENDING
         document.error = message
     else:
+        # The original stays stored so the document can be reprocessed later.
         document.status = DocumentStatus.FAILED
         document.error = message[:500]
-        await session.execute(delete(DocumentBlob).where(DocumentBlob.document_id == document_id))
     document.updated_at = datetime.now(UTC)
     await session.commit()
     logger.info("Document %s ingestion %s: %s", document_id, document.status.value, message)

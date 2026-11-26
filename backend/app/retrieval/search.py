@@ -31,7 +31,11 @@ class RetrievedChunk:
 
 
 def _search_scope(guest_id: uuid.UUID, document_ids: Sequence[uuid.UUID] | None):
-    conditions = [Document.status == DocumentStatus.READY, visible_to(guest_id)]
+    conditions = [
+        Document.status == DocumentStatus.READY,
+        visible_to(guest_id),
+        Chunk.withheld.is_(False),
+    ]
     if document_ids:
         conditions.append(Document.id.in_(document_ids))
     return conditions
