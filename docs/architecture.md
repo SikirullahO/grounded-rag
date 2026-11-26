@@ -99,6 +99,11 @@ a document cascades to its original and chunks.
    - general knowledge and clarification: citations are stripped;
    - every answer: PII redaction.
 
+`POST /api/chat/stream` runs the same flow with an event callback. It emits `status` events
+(searching, writing, checking) and `delta` events with checked answer segments, then a
+`final` event with the saved, validated answer, or an `error` event. See the streaming
+section in [security.md](security.md).
+
 `routes/chat.py` loads the conversation (ownership-checked), refreshes the rolling summary once
 four or more messages have left the recent window, and calls the pipeline. It saves the user and
 assistant messages only after the answer succeeds. Usage is recorded either way.

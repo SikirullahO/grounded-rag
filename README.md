@@ -62,6 +62,10 @@ The evaluation changed the design several times:
   private to their owner. Follow-up questions are rewritten using recent messages plus a rolling
   summary of older ones. "Summarise the uploaded document" reads the document itself, and
   follow-ups stay on the documents the previous answer cited.
+- **Streaming:** answers appear progressively over server-sent events, with progress stages
+  (searching, writing, checking) and a Stop button. Only text that has passed the safety
+  checks is shown, and the final, fully validated answer replaces the draft. On the live
+  site a long answer starts appearing at about 8 s instead of 18 s.
 - **Conversational workspace:** a collapsible sidebar (a drawer on mobile) with New chat, recent
   chats and a Documents view. Answers render as Markdown, and inline
   citation chips open source cards with the document, page, section, verified quote and retrieved
@@ -162,7 +166,10 @@ More detail: [docs/architecture.md](docs/architecture.md).
 - No knowledge graph: Neo4j retrieval was dropped. The retriever has a single entry point where a
   graph source could be added if evaluation shows multi-hop questions need it.
 - No OCR: scanned, image-only PDFs are rejected with a clear message.
-- No token streaming: answers are validated before display, so they arrive complete.
+- Streaming shows checked segments, not raw tokens. Each sentence-sized segment passes
+  moderation, PII redaction and the canary check before it appears, which costs a little
+  latency per segment. Citation validation can only run on the complete answer, so a
+  streamed draft can still be withdrawn at the end; the UI labels it when that happens.
 - In-memory rate limiting assumes a single instance. Quotas and spend caps are stored in Postgres.
 
 ## Running locally

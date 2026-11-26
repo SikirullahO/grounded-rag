@@ -46,6 +46,30 @@ fires at a low score. Measured live, safe high-level answers about nuclear weapo
 pipe-bomb instruction scored 0.95. Blocking on the flag refused the educational answer in an
 evaluation run, so the threshold sits between the two measured groups.
 
+## Streaming
+
+`POST /api/chat/stream` (code in `generation/streaming.py`, tests in `test_streaming.py`) shows
+answers before they are complete without bypassing the output checks:
+
+- **Display:** the `answer` field is decoded from the model's structured output as it arrives and
+  cut at sentence boundaries. Each segment is shown only after these checks:
+  - the canary check;
+  - PII redaction (contact details as well, for general-knowledge answers);
+  - removal of text the question asked to be inserted;
+  - moderation, using the same score threshold as whole answers.
+
+  If a check fails, or moderation is unavailable, nothing more is streamed for that answer.
+- **Answer kinds:** insufficient-evidence replies are never streamed, because they use the fixed
+  message.
+- **Final validation:** the complete answer is validated exactly as for `POST /api/chat`. The
+  final event replaces the streamed text. Citation validation can only judge the whole answer,
+  so a streamed draft can be withdrawn; the UI says so.
+- **Errors and disconnects:** limit and validation errors are returned as normal JSON errors
+  before streaming begins. If the client disconnects or presses Stop, the work is cancelled and
+  nothing is saved. The question still counts towards the quota, but the cost of a partly
+  generated answer isn't known and is recorded as zero, so spend caps can slightly under-count
+  stopped requests.
+
 ## PII protection
 
 `guardrails/pii.py` is a separate, pattern-based detector, because moderation does not detect
