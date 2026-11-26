@@ -5,12 +5,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import Settings, get_settings
-from app.db import dispose_engine
+from app.db import dispose_engine, get_sessionmaker
 from app.errors import register_error_handlers
 from app.guardrails.origin import origin_check_middleware
 from app.guardrails.rate_limit import RateLimiter
+from app.guardrails.request_size import request_size_middleware
+from app.ingestion.worker import IngestionWorker
 from app.llm.client import OpenAIService
-from app.routes import health, session
+from app.routes import documents, health, session
 
 
 def create_app(settings: Settings | None = None, llm: OpenAIService | None = None) -> FastAPI:
@@ -18,10 +20,15 @@ def create_app(settings: Settings | None = None, llm: OpenAIService | None = Non
     logging.basicConfig(
         level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s"
     )
+    llm = llm or OpenAIService(settings)
+    worker = IngestionWorker(get_sessionmaker(), llm, settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        if settings.run_ingestion_worker:
+            worker.start()
         yield
+        await worker.stop()
         await dispose_engine()
 
     app = FastAPI(
@@ -33,11 +40,13 @@ def create_app(settings: Settings | None = None, llm: OpenAIService | None = Non
         openapi_url=None if settings.is_production else "/api/openapi.json",
     )
     app.state.settings = settings
-    app.state.llm = llm or OpenAIService(settings)
+    app.state.llm = llm
+    app.state.worker = worker
     app.state.rate_limiter = RateLimiter()
 
     register_error_handlers(app)
     app.middleware("http")(origin_check_middleware(settings.cors_origins))
+    app.middleware("http")(request_size_middleware(settings.max_upload_bytes))
     if settings.cors_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -47,8 +56,8 @@ def create_app(settings: Settings | None = None, llm: OpenAIService | None = Non
             allow_headers=["Content-Type"],
         )
 
-    app.include_router(health.router, prefix="/api")
-    app.include_router(session.router, prefix="/api")
+    for router in (health.router, session.router, documents.router):
+        app.include_router(router, prefix="/api")
     return app
 
 

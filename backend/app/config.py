@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     max_chunks_per_document: int = 400
     max_question_chars: int = 1000
     guest_ttl_days: int = 7
+    run_ingestion_worker: bool = True
 
     rate_limit_per_minute: int = 10
     daily_questions_per_guest: int = 40

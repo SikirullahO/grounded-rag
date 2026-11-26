@@ -10,6 +10,7 @@ TEST_DATABASE_URL = os.environ.get(
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["SESSION_SECRET"] = "test-secret"
 os.environ["OPENAI_API_KEY"] = ""
+os.environ["RUN_INGESTION_WORKER"] = "false"
 
 import pytest  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
