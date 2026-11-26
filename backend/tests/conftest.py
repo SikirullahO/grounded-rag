@@ -21,7 +21,7 @@ from app.db import dispose_engine, get_sessionmaker  # noqa: E402
 from tests.fakes import FakeLLM  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-TABLES = "usage_events, chunks, document_blobs, documents, guests"
+TABLES = "messages, conversations, usage_events, chunks, document_blobs, documents, guests"
 
 
 async def _database_reachable() -> bool:

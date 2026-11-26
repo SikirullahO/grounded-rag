@@ -5,6 +5,7 @@ from datetime import datetime
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Computed,
     DateTime,
     Enum,
@@ -17,7 +18,7 @@ from sqlalchemy import (
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import TSVECTOR, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 EMBEDDING_DIMENSIONS = 1536
@@ -72,12 +73,17 @@ class Document(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
     processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    pii_redactions: Mapped[dict[str, int]] = mapped_column(JSONB, default=dict, server_default="{}")
+    withheld_chunks: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     chunks: Mapped[list["Chunk"]] = relationship(back_populates="document", passive_deletes=True)
 
 
 class DocumentBlob(Base):
-    """Raw upload bytes, kept only until ingestion finishes."""
+    """The original upload (kept for reprocessing, never served back) and its extracted text.
+
+    `extracted_text` is stored after PII redaction, exactly as it was chunked and embedded.
+    """
 
     __tablename__ = "document_blobs"
 
@@ -85,6 +91,7 @@ class DocumentBlob(Base):
         UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
     )
     content: Mapped[bytes] = mapped_column(LargeBinary)
+    extracted_text: Mapped[str | None] = mapped_column(Text)
 
 
 class Chunk(Base):
@@ -101,6 +108,8 @@ class Chunk(Base):
     token_count: Mapped[int] = mapped_column(Integer)
     content_hash: Mapped[str] = mapped_column(String(64))
     embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+    withheld: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    moderation_flags: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
     search_vector: Mapped[str] = mapped_column(
         TSVECTOR,
         Computed("to_tsvector('english', coalesce(heading, '') || ' ' || text)", persisted=True),
@@ -134,3 +143,40 @@ class UsageEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True
     )
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    guest_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("guests.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(200))
+    summary: Mapped[str | None] = mapped_column(Text)
+    summarized_messages: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+    messages: Mapped[list["Message"]] = relationship(
+        back_populates="conversation", passive_deletes=True, order_by="Message.id"
+    )
+
+
+class Message(Base):
+    __tablename__ = "messages"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(16))
+    content: Mapped[str] = mapped_column(Text)
+    status: Mapped[str | None] = mapped_column(String(32))
+    citations: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
+    details: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    conversation: Mapped[Conversation] = relationship(back_populates="messages")
