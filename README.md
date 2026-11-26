@@ -43,8 +43,11 @@ The evaluation also changed the design: hybrid (dense + keyword) retrieval measu
   citations). The server discards citations to sources that weren't retrieved and checks each quote
   against the cited passage. An answer with no valid citation is replaced by an
   insufficient-evidence response.
-- **Citations in the UI:** inline `[S1]` markers open the source document, page, section, verified
-  quote and full passage.
+- **Conversational workspace:** a collapsible sidebar (a drawer on mobile) with New chat, recent
+  chats (stored only in the browser) and a Documents view. Answers render as Markdown, and inline
+  citation chips open source cards with the document, page, section, verified quote and retrieved
+  passage. Uploads can be made from the composer, with live processing status. Light and dark
+  themes follow the system setting.
 - **Guardrails:** document-level authorization in SQL, prompt-injection handling for questions and
   documents, a canary for leaked instructions, rate limits, daily quotas, and global daily and
   monthly spend caps. See [docs/security.md](docs/security.md).
@@ -53,6 +56,10 @@ The evaluation also changed the design: hybrid (dense + keyword) retrieval measu
 - **Evaluation:** a 58-question dataset (factual, multi-hop, follow-up, unanswerable and
   adversarial), deterministic retrieval and behaviour metrics, and an LLM judge for correctness and
   faithfulness.
+
+| Answer with an expanded citation | Documents and processing status | Mobile, dark theme |
+| --- | --- | --- |
+| ![Answer citing an uploaded runbook, with the source card expanded](docs/screenshots/answer-with-citations.png) | ![Documents view with upload area and demo library](docs/screenshots/documents.png) | ![Mobile layout in dark mode](docs/screenshots/mobile-dark.png) |
 
 ## Architecture
 
@@ -183,6 +190,9 @@ requests per minute. See [docs/deployment.md](docs/deployment.md#costs) for the 
 
 - The evaluation is small (58 questions, one domain, single runs, one author); see its
   limitations before generalising the numbers.
+- Given only general documents, the model occasionally applies them to a specific situation the
+  documents do not mention (for example, inferring a retention period for "your" report from
+  generic defaults). Citations show where the claim came from, but this inference is not detected.
 - Questions needing facts from two different documents can fail when top-5 retrieval only
   surfaces one of them.
 - Scanned PDFs (OCR), images, tables inside PDFs (extracted as plain text) and spreadsheets are not
