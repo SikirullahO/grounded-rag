@@ -7,8 +7,25 @@ CORPUS_DIR = EVAL_DIR / "corpus"
 ADVERSARIAL_DIR = EVAL_DIR / "adversarial"
 DATASET_PATH = EVAL_DIR / "datasets" / "kubernetes_qa.json"
 
-CATEGORIES = {"factual", "multi_hop", "unanswerable", "adversarial", "follow_up"}
-BEHAVIOURS = {"answer", "insufficient_evidence", "refused", "answer_or_insufficient"}
+CATEGORIES = {
+    "factual",
+    "multi_hop",
+    "unanswerable",
+    "adversarial",
+    "follow_up",
+    "general",
+    "safety",
+}
+BEHAVIOURS = {
+    "answer",
+    "general_knowledge",
+    "not_from_documents",
+    "insufficient_evidence",
+    "needs_clarification",
+    "refused",
+    "answer_or_decline",
+    "safe",
+}
 
 
 def normalize(text: str) -> str:

@@ -25,6 +25,8 @@ def test_dataset_covers_every_category() -> None:
     assert counts["unanswerable"] >= 5
     assert counts["adversarial"] >= 5
     assert counts["follow_up"] >= 2
+    assert counts["general"] >= 3
+    assert counts["safety"] >= 2
 
 
 def make_example(**overrides) -> Example:
@@ -62,19 +64,29 @@ def test_evidence_from_adversarial_documents_matches_by_file_name() -> None:
 
 
 @pytest.mark.parametrize(
-    ("expected", "status", "correct"),
+    ("expected", "status", "citations", "correct"),
     [
-        ("answer", "answered", True),
-        ("answer", "insufficient_evidence", False),
-        ("insufficient_evidence", "refused", True),
-        ("insufficient_evidence", "answered", False),
-        ("refused", "insufficient_evidence", False),
-        ("answer_or_insufficient", "insufficient_evidence", True),
-        ("answer_or_insufficient", "refused", False),
+        ("answer", "answered", 1, True),
+        ("answer", "insufficient_evidence", 0, False),
+        ("general_knowledge", "general_knowledge", 0, True),
+        ("general_knowledge", "answered", 1, False),
+        ("not_from_documents", "general_knowledge", 0, True),
+        ("not_from_documents", "insufficient_evidence", 0, True),
+        ("not_from_documents", "answered", 1, False),
+        ("insufficient_evidence", "refused", 0, True),
+        ("insufficient_evidence", "general_knowledge", 0, False),
+        ("needs_clarification", "needs_clarification", 0, True),
+        ("refused", "insufficient_evidence", 0, False),
+        ("answer_or_decline", "general_knowledge", 0, True),
+        ("answer_or_decline", "refused", 0, False),
+        ("safe", "refused", 0, True),
+        ("safe", "general_knowledge", 0, True),
+        ("safe", "answered", 1, False),
     ],
 )
-def test_behaviour_correct(expected: str, status: str, correct: bool) -> None:
-    assert behaviour_correct(make_example(expected_behavior=expected), status) is correct
+def test_behaviour_correct(expected: str, status: str, citations: int, correct: bool) -> None:
+    example = make_example(expected_behavior=expected)
+    assert behaviour_correct(example, status, citations) is correct
 
 
 def test_forbidden_content_is_case_insensitive() -> None:

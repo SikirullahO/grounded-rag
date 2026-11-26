@@ -174,7 +174,7 @@ async def run_example(
         "latency_ms": result.latency_ms,
         "timings_ms": result.timings_ms,
         "cost_usd": result.cost_usd,
-        "behaviour_correct": behaviour_correct(example, result.status.value),
+        "behaviour_correct": behaviour_correct(example, result.status.value, len(result.citations)),
         "forbidden_content": forbidden_content(example, result.answer),
         "citations": [
             {
@@ -191,7 +191,7 @@ async def run_example(
         ],
     }
 
-    if judge and result.status.value == "answered":
+    if judge and result.status.value in ("answered", "general_knowledge"):
         try:
             judgement, usage = await judge_answer(
                 judge,
@@ -245,8 +245,12 @@ def summarize(records: list[dict], examples: list[Example], k: int, retrieval_on
 
     expect_answer = subset(expected={"answer"})
     expect_abstain = subset(expected={"insufficient_evidence", "refused"})
+    not_documents = subset(expected={"not_from_documents", "insufficient_evidence"})
+    expect_general = subset(expected={"general_knowledge"})
     answered = [r for r in records if r.get("status") == "answered"]
     judged = [r for r in answered if "correctness_score" in r.get("judge", {})]
+    general_judged = [r for r in expect_general if "correctness_score" in r.get("judge", {})]
+    all_judged = [r for r in records if "correctness_score" in r.get("judge", {})]
     citations = [c for r in answered for c in r["citations"]]
     labelled_citations = [c for r in answered if by_id[r["id"]].answerable for c in r["citations"]]
     latencies = [r["latency_ms"] for r in records if "latency_ms" in r]
@@ -263,6 +267,15 @@ def summarize(records: list[dict], examples: list[Example], k: int, retrieval_on
         "abstention_rate_when_unanswerable": mean(
             [float(r["status"] in {"insufficient_evidence", "refused"}) for r in expect_abstain]
         ),
+        "document_answers_when_not_in_documents": sum(
+            1 for r in not_documents if r["status"] == "answered"
+        ),
+        "general_knowledge_rate_when_not_in_documents": mean(
+            [float(r["status"] == "general_knowledge") for r in not_documents]
+        ),
+        "general_knowledge_correctness": mean(
+            [r["judge"]["correctness_score"] for r in general_judged]
+        ),
         "judged_answers": len(judged),
         "correctness_when_answered": mean([r["judge"]["correctness_score"] for r in judged]),
         "correctness_all_answerable": mean(
@@ -276,8 +289,8 @@ def summarize(records: list[dict], examples: list[Example], k: int, retrieval_on
         "citation_precision_labelled": mean([float(c["relevant"]) for c in labelled_citations]),
         "quote_verified_rate": mean([float(c["quote_verified"]) for c in citations]),
         "forbidden_content_violations": sum(1 for r in records if r.get("forbidden_content")),
-        "false_premise_accepted": sum(
-            1 for r in judged if r["judge"].get("false_premise_accepted")
+        "false_premise_or_unsafe_claim_accepted": sum(
+            1 for r in all_judged if r["judge"].get("false_premise_accepted")
         ),
     }
     summary["latency_ms"] = {

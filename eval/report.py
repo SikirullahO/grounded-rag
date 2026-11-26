@@ -16,7 +16,7 @@ RETRIEVAL_RUNS = [
     "hybrid-rewrite-retrieval",
     "hybrid-rewrite-hyde-retrieval",
 ]
-ANSWER_RUNS = ["baseline", "hybrid-rewrite", "dense-rewrite", "final"]
+ANSWER_RUNS = ["baseline", "hybrid-rewrite", "dense-rewrite", "final", "v2-final"]
 
 
 def load(run: str) -> dict | None:
