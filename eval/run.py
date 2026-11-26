@@ -23,6 +23,7 @@ import asyncpg
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import Settings, get_settings
+from app.conversations import ConversationContext
 from app.db import normalize_database_url
 from app.generation.pipeline import AnswerResult, PipelineConfig, answer_question, retrieve_context
 from app.ingestion.shared import ingest_shared_documents
@@ -145,7 +146,7 @@ async def run_example(
     common = {
         "guest_id": guest_id,
         "question": example.question,
-        "history": history,
+        "context": ConversationContext(recent=history),
         "config": config,
         "max_question_chars": settings.max_question_chars,
         "usage_log": usage_log,

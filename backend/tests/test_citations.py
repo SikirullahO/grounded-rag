@@ -27,9 +27,9 @@ CHUNKS = [
 ]
 
 
-def answer(text, citations=(), status="answered") -> GeneratedAnswer:
+def answer(text, citations=(), kind="documents") -> GeneratedAnswer:
     return GeneratedAnswer(
-        status=status,
+        kind=kind,
         answer=text,
         citations=[QuotedCitation(source_id=s, quote=q) for s, q in citations],
     )
@@ -105,7 +105,7 @@ def test_verified_quote_without_marker_still_counts_as_grounded() -> None:
 
 def test_insufficient_evidence_status_is_never_grounded() -> None:
     result = validate_answer(
-        answer("Not covered [S1].", [("S1", "Forbid")], status="insufficient_evidence"), CHUNKS
+        answer("Not covered [S1].", [("S1", "Forbid")], kind="insufficient_evidence"), CHUNKS
     )
     assert not result.grounded
 
@@ -138,3 +138,10 @@ def test_field_names_starting_with_a_dot_keep_their_spacing() -> None:
         answer("The default .spec.backoffLimit is 6 [S1][S9].", [("S1", "Allow, Forbid")]), CHUNKS
     )
     assert result.answer == "The default .spec.backoffLimit is 6 [S1]."
+
+
+@pytest.mark.parametrize("kind", ["general_knowledge", "clarification"])
+def test_non_document_answers_are_never_grounded(kind: str) -> None:
+    assert not validate_answer(
+        answer("Photosynthesis makes sugar [S1].", kind=kind), CHUNKS
+    ).grounded

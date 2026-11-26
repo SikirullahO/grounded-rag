@@ -26,11 +26,19 @@ def fake_embedding(text: str) -> list[float]:
     return [v / norm for v in vector]
 
 
+_LATEST = re.compile(r"<latest_question>\s*(.*?)\s*</latest_question>", re.S)
+
+
+def _echo_latest_question(instructions: str, prompt: str) -> str:
+    match = _LATEST.search(prompt)
+    return match.group(1) if match else prompt
+
+
 class FakeLLM:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.structured_handler: Callable[[str, str, type[BaseModel]], BaseModel] | None = None
-        self.text_handler: Callable[[str, str], str] = lambda instructions, prompt: prompt
+        self.text_handler: Callable[[str, str], str] = _echo_latest_question
         self.embed_error: LLMError | None = None
         self.generate_error: LLMError | None = None
         self.calls: list[tuple[str, str]] = []

@@ -93,7 +93,7 @@ def validate_answer(generated: GeneratedAnswer, chunks: list[RetrievedChunk]) ->
 
     has_valid_marker = any(marker in sources for marker in markers)
     has_verified_quote = any(citation.quote_verified for citation in citations)
-    grounded = generated.status == "answered" and (has_valid_marker or has_verified_quote)
+    grounded = generated.kind == "documents" and (has_valid_marker or has_verified_quote)
     return ValidatedAnswer(grounded, answer, citations, invalid, unverified, removed_tail)
 
 
