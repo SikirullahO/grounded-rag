@@ -84,3 +84,18 @@ def test_empty_text_document_is_rejected() -> None:
 
 def test_clean_text_removes_control_characters() -> None:
     assert clean_text("a\x00b\x07c  d") == "abc d"
+
+
+def test_markdown_comments_inside_code_fences_are_not_headings() -> None:
+    data = (
+        b"# CronJob\n\nSchedule syntax:\n\n```\n# minute (0 - 59)\n# * * * * *\n```\n\nMore text.\n"
+    )
+    parsed = parse_document(data, "md", max_pages=10)
+    assert [s.heading for s in parsed.sections] == ["CronJob"]
+    assert "# minute (0 - 59)" in parsed.sections[0].text
+
+
+def test_indentation_is_preserved_for_code_blocks() -> None:
+    data = b'# Spec\n\n```yaml\nspec:\n  schedule:   "* * * * *"\n    nested: true\n```\n'
+    text = parse_document(data, "md", max_pages=10).sections[0].text
+    assert '\n  schedule: "* * * * *"\n    nested: true' in text

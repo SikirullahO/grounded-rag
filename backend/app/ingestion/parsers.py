@@ -38,10 +38,19 @@ _BLANK_LINES = re.compile(r"\n{3,}")
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
+def _clean_line(line: str) -> str:
+    """Collapse internal whitespace but keep indentation, which carries meaning in code/YAML."""
+    stripped = line.strip()
+    if not stripped:
+        return ""
+    indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
+    return " " * indent + _WHITESPACE.sub(" ", stripped)
+
+
 def clean_text(text: str) -> str:
     text = _CONTROL_CHARS.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
-    lines = [_WHITESPACE.sub(" ", line).strip() for line in text.split("\n")]
-    return _BLANK_LINES.sub("\n\n", "\n".join(lines)).strip()
+    lines = [_clean_line(line) for line in text.split("\n")]
+    return _BLANK_LINES.sub("\n\n", "\n".join(lines)).strip("\n").rstrip()
 
 
 def parse_pdf(data: bytes, max_pages: int) -> ParsedDocument:
@@ -130,13 +139,17 @@ def parse_html(data: bytes) -> ParsedDocument:
 
 
 _MARKDOWN_HEADING = re.compile(r"^(#{1,4})\s+(.+?)\s*#*$")
+_CODE_FENCE = re.compile(r"^\s*(```|~~~)")
 
 
 def parse_text(data: bytes, markdown: bool) -> ParsedDocument:
     builder = _SectionBuilder()
     title = None
+    in_code = False
     for line in clean_text(decode_text(data)).split("\n"):
-        match = _MARKDOWN_HEADING.match(line) if markdown else None
+        if markdown and _CODE_FENCE.match(line):
+            in_code = not in_code
+        match = _MARKDOWN_HEADING.match(line) if markdown and not in_code else None
         if match:
             heading_text = match.group(2).strip()
             title = title or heading_text
