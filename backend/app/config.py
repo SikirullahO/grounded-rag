@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     openai_max_retries: int = 2
     chat_model: str = "gpt-5-mini"
     chat_reasoning_effort: str = "low"
-    chat_max_output_tokens: int = 1500
+    chat_max_output_tokens: int = 3000
     embedding_model: str = "text-embedding-3-small"
     embedding_batch_size: int = 96
 
@@ -34,9 +34,9 @@ class Settings(BaseSettings):
 
     retrieval_top_k: int = 5
     retrieval_candidates: int = 20
-    retrieval_mode: str = "hybrid"
+    retrieval_mode: str = "dense"
     rrf_k: int = 60
-    min_relevance: float = 0.30
+    min_relevance: float = 0.35
     use_query_rewrite: bool = True
     use_hyde: bool = False
 
