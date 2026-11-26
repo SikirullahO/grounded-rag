@@ -28,3 +28,12 @@ def test_secrets_are_not_rendered() -> None:
     settings = Settings(openai_api_key="sk-test-secret")
     assert "sk-test-secret" not in repr(settings)
     assert settings.openai_api_key.get_secret_value() == "sk-test-secret"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("", []), ("https://a.example,https://b.example", ["https://a.example", "https://b.example"])],
+)
+def test_cors_origins_from_environment(monkeypatch, raw: str, expected: list[str]) -> None:
+    monkeypatch.setenv("CORS_ORIGINS", raw)
+    assert Settings().cors_origins == expected
