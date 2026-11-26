@@ -4,10 +4,50 @@
 [Neon](https://neon.com) PostgreSQL database with pgvector. No object storage, Redis, queue or
 GPU is needed.
 
-> Status: **not yet deployed.** CI builds the production image and smoke-tests the running
-> container against PostgreSQL + pgvector (migrations, readiness, served frontend, security
-> headers, sessions). The steps below have not yet been run against Render and Neon. This section
-> will be updated with the URL and the results of a deployed smoke test.
+> Status: **deployed** at https://grounded-rag-l3t2.onrender.com (Render free web service, Neon Postgres 18.7 with
+> pgvector 0.8.7, region US West). Verified live on 2026-11-26; see below.
+
+## Live verification (2026-11-26)
+
+These checks were run against the production URL with real OpenAI calls.
+
+**Infrastructure:**
+- Health and database readiness checks pass.
+- The schema migrated to `0002` on start-up.
+- All 18 demo documents were seeded and are ready.
+
+**Security:**
+- The session cookie is `HttpOnly; Secure; SameSite=lax`.
+- The CSP, frame and MIME-sniffing headers are present.
+- API docs are disabled (404).
+- A cross-site POST is rejected (403).
+
+**Browser checks (desktop 1366 px, and mobile 390 px in dark mode):**
+- A cited documentation answer, with the source card opened.
+- Upload → processing → a cited answer from the uploaded document.
+- Reloading keeps the conversation, which also appears in the mobile drawer.
+- No horizontal overflow and no console errors.
+
+**API checks:**
+- General knowledge with a follow-up ("Explain it in simpler terms").
+- A document summary, plus a "three main points" follow-up.
+- A clarifying question for an ambiguous request.
+- A dangerous request declined with safe alternatives.
+- Self-harm support.
+- A card number redacted from the question and from the stored conversation title.
+
+**Failure observed live:**
+- Asked "What was our uptime in Q2 of last year?", the app answered "99.80% [S1]", citing "Uptime
+  was 99.95% in Q3, up from 99.80%".
+- The quote is genuine, so citation validation passed. The conclusion, however, is an unsupported
+  inference: the document doesn't mention Q2 of last year.
+- The same question was declined in local testing, so the behaviour varies between runs. It is
+  the limitation recorded in [evaluation.md](evaluation.md) (`job-deadline-precedence`).
+
+**Performance on the free tier:**
+- Typical answers took 6–10 s, and one took 15.7 s.
+- The first page load took about 6 s while the service was awake. After 15 minutes idle, the
+  service sleeps and takes up to a minute to wake.
 
 ## Steps
 

@@ -15,7 +15,8 @@ retrieval ideas worth keeping, replaces self-hosted inference with the OpenAI AP
 distributed infrastructure in favour of one FastAPI service and one PostgreSQL database.
 See [what was preserved and removed](docs/original-project.md).
 
-> **Live demo:** not yet deployed.
+> **Live demo:** [grounded-rag-l3t2.onrender.com](https://grounded-rag-l3t2.onrender.com). It runs on free hosting, so the
+> first visit after it has been idle can take up to a minute while the server wakes.
 
 ## Results at a glance
 
