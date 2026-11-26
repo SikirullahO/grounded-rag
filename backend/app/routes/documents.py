@@ -4,9 +4,10 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile, status
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.access import visible_to
 from app.auth import current_guest
 from app.config import Settings, get_settings
 from app.db import get_session
@@ -53,11 +54,6 @@ class DocumentOut(BaseModel):
 class UnsupportedUpload(AppError):
     status_code = status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
     code = "unsupported_upload"
-
-
-def visible_to(guest_id: uuid.UUID):
-    """Documents a guest may read: their own plus the shared demo corpus."""
-    return or_(Document.owner_id == guest_id, Document.owner_id.is_(None))
 
 
 async def get_visible_document(
