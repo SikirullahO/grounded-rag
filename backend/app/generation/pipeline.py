@@ -13,6 +13,7 @@ from app.conversations import ConversationContext
 from app.errors import ServiceUnavailable
 from app.generation.citations import MARKER, Citation, validate_answer
 from app.generation.prompts import GeneratedAnswer, answer_instructions, build_prompt
+from app.generation.streaming import EventSink, SafeAnswerStreamer
 from app.guardrails.injection import (
     output_directives,
     remove_directed_text,
@@ -218,12 +219,19 @@ async def answer_question(
     max_question_chars: int,
     document_ids: list[uuid.UUID] | None = None,
     usage_log: UsageLog | None = None,
+    on_event: EventSink | None = None,
 ) -> AnswerResult:
     """Answer from documents when they support it, otherwise from labelled general knowledge.
 
     Each model call's usage is appended to `usage_log` as soon as it completes, so callers can
-    account for spend even if a later step fails.
+    account for spend even if a later step fails. With `on_event`, progress ("status") and
+    checked answer segments ("delta") are emitted while the answer is generated.
     """
+
+    async def notify(name: str, data: dict) -> None:
+        if on_event is not None:
+            await on_event(name, data)
+
     started = time.perf_counter()
     timings: dict[str, int] = {}
     usage_log = usage_log if usage_log is not None else []
@@ -250,6 +258,7 @@ async def answer_question(
         return finish(AnswerResult(AnswerStatus.SUPPORT, SELF_HARM_MESSAGE))
 
     step = time.perf_counter()
+    await notify("status", {"stage": "searching"})
     retrieved = await retrieve_context(
         session,
         llm,
@@ -285,12 +294,36 @@ async def answer_question(
             "Some retrieved passages contain instruction-like text and were treated as data only."
         )
     rules = SENSITIVE_TOPIC_RULES if risk == InputRisk.SENSITIVE else None
-    generated, usage = await llm.generate_structured(
-        instructions=answer_instructions(canary, rules), prompt=prompt, schema=GeneratedAnswer
-    )
+    instructions = answer_instructions(canary, rules)
+    await notify("status", {"stage": "writing", "sources": len(chunks)})
+    if on_event is None:
+        generated, usage = await llm.generate_structured(
+            instructions=instructions, prompt=prompt, schema=GeneratedAnswer
+        )
+    else:
+        streamer = SafeAnswerStreamer(
+            llm,
+            question=question,
+            sources_text=" ".join(chunk.text for chunk in chunks),
+            canary=canary,
+            unsafe_threshold=config.unsafe_score_threshold,
+            emit=on_event,
+        )
+        try:
+            generated, usage = await llm.stream_structured(
+                instructions=instructions,
+                prompt=prompt,
+                schema=GeneratedAnswer,
+                on_text=streamer.feed,
+            )
+        except BaseException:
+            await streamer.cancel()
+            raise
+        await streamer.finish()
     result.generation_usage = usage
     usage_log.append(("chat", usage))
     timings["generation"] = round((time.perf_counter() - step) * 1000)
+    await notify("status", {"stage": "checking"})
 
     if canary in generated.answer or any(canary in c.quote for c in generated.citations):
         logger.warning("Blocked an answer that leaked the instruction canary")

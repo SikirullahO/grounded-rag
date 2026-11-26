@@ -1,8 +1,11 @@
 import asyncio
+import json
+import logging
 import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,10 +20,11 @@ from app.conversations import (
     title_from,
     touch,
 )
-from app.db import get_session
+from app.db import get_session, get_sessionmaker
 from app.deps import get_llm, get_rate_limiter
-from app.errors import NotFound, ServiceUnavailable
+from app.errors import AppError, NotFound, ServiceUnavailable, error_body
 from app.generation.pipeline import AnswerResult, AnswerStatus, PipelineConfig, answer_question
+from app.generation.streaming import EventSink
 from app.guardrails.questions import normalize_question
 from app.guardrails.rate_limit import RateLimiter
 from app.llm.client import LLMError, OpenAIService, Usage
@@ -29,6 +33,7 @@ from app.retrieval.query import MAX_HISTORY_TURNS, HistoryTurn
 from app.usage import ensure_budget_available, ensure_guest_quota, record_usage
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+logger = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT_SECONDS = 90
 PASSAGE_PREVIEW_CHARS = 1200
@@ -83,21 +88,33 @@ def citations_out(result: AnswerResult) -> list[CitationOut]:
     ]
 
 
-@router.post("", response_model=ChatResponse)
-async def chat(
+async def _check_request(
     request: ChatRequest,
-    guest: Guest = Depends(current_guest),
-    session: AsyncSession = Depends(get_session),
-    settings: Settings = Depends(get_settings),
-    llm: OpenAIService = Depends(get_llm),
-    limiter: RateLimiter = Depends(get_rate_limiter),
-) -> ChatResponse:
+    guest_id: uuid.UUID,
+    session: AsyncSession,
+    settings: Settings,
+    limiter: RateLimiter,
+) -> str:
+    """Validation, limits and ownership checks that must pass before any work starts."""
     question = normalize_question(request.question, settings.max_question_chars)
-    guest_id = guest.id
     limiter.hit(f"chat:{guest_id}", settings.rate_limit_per_minute, 60)
     await ensure_guest_quota(session, guest_id, "chat", settings.daily_questions_per_guest)
     await ensure_budget_available(session, settings)
+    conversation_id = request.conversation_id
+    if conversation_id and not await get_owned_conversation(session, guest_id, conversation_id):
+        raise NotFound("Conversation not found.")
+    return question
 
+
+async def _answer_and_save(
+    session: AsyncSession,
+    llm: OpenAIService,
+    settings: Settings,
+    guest_id: uuid.UUID,
+    request: ChatRequest,
+    question: str,
+    on_event: EventSink | None = None,
+) -> ChatResponse:
     conversation: Conversation | None = None
     messages: list[Message] = []
     if request.conversation_id is not None:
@@ -126,6 +143,7 @@ async def chat(
                 max_question_chars=settings.max_question_chars,
                 document_ids=request.document_ids,
                 usage_log=usage_log,
+                on_event=on_event,
             )
     except LLMError as exc:
         await _record_failed(session, guest_id, usage_log)
@@ -135,6 +153,10 @@ async def chat(
         raise ServiceUnavailable("The request took too long. Please try again.") from exc
     except ServiceUnavailable:
         await _record_failed(session, guest_id, usage_log)
+        raise
+    except asyncio.CancelledError:
+        # The client went away (for example it pressed Stop): save nothing, record the spend.
+        await asyncio.shield(_record_failed(session, guest_id, usage_log))
         raise
 
     citations = citations_out(result)
@@ -177,6 +199,81 @@ async def chat(
         conversation_id=conversation_id,
         message_id=reply.id,
         created_at=reply.created_at,
+    )
+
+
+@router.post("", response_model=ChatResponse)
+async def chat(
+    request: ChatRequest,
+    guest: Guest = Depends(current_guest),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+    llm: OpenAIService = Depends(get_llm),
+    limiter: RateLimiter = Depends(get_rate_limiter),
+) -> ChatResponse:
+    guest_id = guest.id
+    question = await _check_request(request, guest_id, session, settings, limiter)
+    return await _answer_and_save(session, llm, settings, guest_id, request, question)
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@router.post("/stream")
+async def chat_stream(
+    request: ChatRequest,
+    guest: Guest = Depends(current_guest),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+    llm: OpenAIService = Depends(get_llm),
+    limiter: RateLimiter = Depends(get_rate_limiter),
+) -> StreamingResponse:
+    """Server-sent events: `status`, `delta` (checked answer text), then `final` or `error`.
+
+    Validation and limit errors are returned as normal JSON errors before streaming starts.
+    """
+    guest_id = guest.id
+    question = await _check_request(request, guest_id, session, settings, limiter)
+    queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+    async def emit(event: str, data: dict) -> None:
+        await queue.put(_sse(event, data))
+
+    async def run() -> None:
+        try:
+            # A dedicated session: the request-scoped one may be closed once streaming begins.
+            async with get_sessionmaker()() as stream_session:
+                response = await _answer_and_save(
+                    stream_session, llm, settings, guest_id, request, question, on_event=emit
+                )
+            await emit("final", response.model_dump(mode="json"))
+        except AppError as exc:
+            await emit("error", error_body(exc.code, exc.message)["error"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Streaming chat failed")
+            await emit(
+                "error", error_body("internal_error", "An unexpected error occurred.")["error"]
+            )
+        finally:
+            await queue.put(None)
+
+    task = asyncio.create_task(run())
+
+    async def events():
+        try:
+            while (chunk := await queue.get()) is not None:
+                yield chunk
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

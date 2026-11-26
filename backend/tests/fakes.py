@@ -45,6 +45,7 @@ class FakeLLM:
         # Substring (lower-case) -> moderation categories returned for texts containing it.
         self.moderation_rules: dict[str, set[str]] = {}
         self.moderation_error: LLMError | None = None
+        self.stream_error: LLMError | None = None
 
     def _usage(self, input_tokens: int, output_tokens: int) -> Usage:
         cost = (input_tokens * 0.25 + output_tokens * 2.0) / 1_000_000
@@ -78,6 +79,20 @@ class FakeLLM:
         if self.structured_handler is None:
             raise AssertionError("FakeLLM.structured_handler was not configured")
         return self.structured_handler(instructions, prompt, schema), self._usage(1000, 200)
+
+    async def stream_structured(
+        self, *, instructions, prompt, schema, on_text, max_output_tokens=None, chunk_size=9
+    ):
+        """Feed the scripted answer's JSON to `on_text` in small pieces, like the real API."""
+        parsed, usage = await self.generate_structured(
+            instructions=instructions, prompt=prompt, schema=schema
+        )
+        raw = parsed.model_dump_json()
+        for start in range(0, len(raw), chunk_size):
+            await on_text(raw[start : start + chunk_size])
+            if self.stream_error and start > len(raw) // 2:
+                raise self.stream_error
+        return parsed, usage
 
     async def generate_text(self, *, instructions, prompt, max_output_tokens=400):
         self.calls.append(("text", prompt))

@@ -1,4 +1,6 @@
+import contextlib
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TypeVar
 
@@ -133,6 +135,37 @@ class OpenAIService:
             raise LLMError(_FAILED)
         return parsed, usage
 
+    async def stream_structured(
+        self,
+        *,
+        instructions: str,
+        prompt: str,
+        schema: type[T],
+        on_text: Callable[[str], Awaitable[None]],
+        max_output_tokens: int | None = None,
+    ) -> tuple[T, Usage]:
+        """Like generate_structured, but passes raw output-text deltas to `on_text` live."""
+        with _translated_errors():
+            async with self.client.responses.stream(
+                model=self.settings.chat_model,
+                instructions=instructions,
+                input=prompt,
+                text_format=schema,
+                max_output_tokens=max_output_tokens or self.settings.chat_max_output_tokens,
+                store=False,
+                **self._reasoning(),
+            ) as stream:
+                async for event in stream:
+                    if event.type == "response.output_text.delta":
+                        await on_text(event.delta)
+                response = await stream.get_final_response()
+        usage = self._chat_usage(response)
+        parsed = response.output_parsed
+        if parsed is None:
+            logger.warning("Streamed structured response unavailable (status=%s)", response.status)
+            raise LLMError(_FAILED)
+        return parsed, usage
+
     async def generate_text(
         self, *, instructions: str, prompt: str, max_output_tokens: int = 400
     ) -> tuple[str, Usage]:
@@ -164,24 +197,31 @@ class OpenAIService:
 
     @staticmethod
     async def _call(awaitable):
-        try:
+        with _translated_errors():
             return await awaitable
-        except (openai.APITimeoutError, openai.APIConnectionError) as exc:
-            logger.warning("OpenAI connection problem: %s", type(exc).__name__)
-            raise LLMError(_UNAVAILABLE, retryable=True) from exc
-        except openai.RateLimitError as exc:
-            logger.warning("OpenAI rate limit or quota exceeded")
-            raise LLMError(_UNAVAILABLE, retryable=True) from exc
-        except openai.InternalServerError as exc:
-            logger.warning("OpenAI server error: %s", exc.status_code)
-            raise LLMError(_UNAVAILABLE, retryable=True) from exc
-        except openai.APIStatusError as exc:
-            logger.error("OpenAI request rejected: status=%s", exc.status_code)
-            raise LLMError(_FAILED) from exc
-        except (
-            openai.LengthFinishReasonError,
-            openai.ContentFilterFinishReasonError,
-            ValidationError,
-        ) as exc:
-            logger.warning("Model output could not be parsed: %s", type(exc).__name__)
-            raise LLMError(_FAILED) from exc
+
+
+@contextlib.contextmanager
+def _translated_errors():
+    """Map provider failures to LLMError with a message that is safe to show users."""
+    try:
+        yield
+    except (openai.APITimeoutError, openai.APIConnectionError) as exc:
+        logger.warning("OpenAI connection problem: %s", type(exc).__name__)
+        raise LLMError(_UNAVAILABLE, retryable=True) from exc
+    except openai.RateLimitError as exc:
+        logger.warning("OpenAI rate limit or quota exceeded")
+        raise LLMError(_UNAVAILABLE, retryable=True) from exc
+    except openai.InternalServerError as exc:
+        logger.warning("OpenAI server error: %s", exc.status_code)
+        raise LLMError(_UNAVAILABLE, retryable=True) from exc
+    except openai.APIStatusError as exc:
+        logger.error("OpenAI request rejected: status=%s", exc.status_code)
+        raise LLMError(_FAILED) from exc
+    except (
+        openai.LengthFinishReasonError,
+        openai.ContentFilterFinishReasonError,
+        ValidationError,
+    ) as exc:
+        logger.warning("Model output could not be parsed: %s", type(exc).__name__)
+        raise LLMError(_FAILED) from exc
