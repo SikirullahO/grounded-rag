@@ -93,15 +93,20 @@ first request after idling also wakes Neon.
 
 ### OpenAI usage
 
-Prices per 1M tokens: `gpt-5-mini` $0.25 input / $2.00 output; `text-embedding-3-small` $0.02.
+Prices per 1M tokens: `gpt-5.4-mini` $0.75 input / $4.50 output; `text-embedding-3-small` $0.02.
+
+The app originally used `gpt-5-mini`. OpenAI later stopped serving it to this account (requests
+returned 404 `model_not_found`, shown to users as "The language model request failed"), so the
+default moved to `gpt-5.4-mini`. If a model is retired again, set `CHAT_MODEL` and the two
+`CHAT_*_PRICE` variables in the Render environment; no code change is needed.
 
 | Operation | Typical tokens | Estimated cost |
 | --- | --- | --- |
 | Embed a 100-page text PDF | ~50k | ~$0.001 |
-| Question (embedding + generation with 5 passages; output includes reasoning tokens) | ~3k in, ~0.5–1k out | ~$0.002–0.003 |
+| Question (embedding + generation with 5 passages; output includes reasoning tokens) | ~3k in, ~0.5–1k out | ~$0.005–0.007 (estimate) |
 | Follow-up question (adds a rewrite call) | +~0.3k in, ~0.1k out | +~$0.0003 |
 
-Measured in the evaluation: **$0.0015–0.0017 per question** on average across 58 questions
+Measured in the evaluation, with `gpt-5-mini`: **$0.0015–0.0017 per question** on average across 58 questions
 (embedding, rewrite and generation), with p50 latency of about 6 s. See
 [evaluation.md](evaluation.md). The ingestion figure above remains an estimate.
 

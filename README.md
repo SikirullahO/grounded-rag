@@ -21,7 +21,9 @@ See [what was preserved and removed](docs/original-project.md).
 ## Results at a glance
 
 Measured on an evaluation set of Kubernetes documentation questions. These are single runs;
-details, failures and caveats are in [docs/evaluation.md](docs/evaluation.md).
+details, failures and caveats are in [docs/evaluation.md](docs/evaluation.md). They were measured
+with `gpt-5-mini`; OpenAI has since stopped serving it, and the app now uses `gpt-5.4-mini`, which
+has not been re-evaluated yet.
 
 | | Original-style baseline (dense, no rewrite; 58 questions) | Current application (`v2-final`; 65 questions) |
 | --- | --- | --- |
@@ -154,7 +156,7 @@ More detail: [docs/architecture.md](docs/architecture.md).
 | --- | --- | --- |
 | API | FastAPI (async) | Typed request validation, async I/O for model and database calls |
 | Frontend | React + Vite + TypeScript, served by FastAPI | One deployable service, no Node server |
-| LLM | OpenAI Responses API, `gpt-5-mini` (configurable) | Structured outputs, low cost, no GPUs to run |
+| LLM | OpenAI Responses API, `gpt-5.4-mini` (configurable) | Structured outputs, low cost, no GPUs to run |
 | Embeddings | `text-embedding-3-small` (1536-d) | About $0.02 per 1M tokens; good quality for its cost |
 | Vector + data store | PostgreSQL + pgvector (HNSW) + full-text search | One database for app data, vectors and keyword search |
 | Orchestration | Plain async pipeline | The original LangGraph graph was linear; explicit code is easier to test |

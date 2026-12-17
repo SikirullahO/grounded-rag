@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr = SecretStr("")
     openai_timeout_seconds: float = 30.0
     openai_max_retries: int = 2
-    chat_model: str = "gpt-5-mini"
+    chat_model: str = "gpt-5.4-mini"
     chat_reasoning_effort: str = "low"
     chat_max_output_tokens: int = 3000
     embedding_model: str = "text-embedding-3-small"
@@ -32,8 +32,8 @@ class Settings(BaseSettings):
     embedding_batch_size: int = 96
 
     # USD per 1M tokens; keep in sync with the provider's published pricing.
-    chat_input_price: float = 0.25
-    chat_output_price: float = 2.00
+    chat_input_price: float = 0.75
+    chat_output_price: float = 4.50
     embedding_price: float = 0.02
 
     chunk_size_tokens: int = 512

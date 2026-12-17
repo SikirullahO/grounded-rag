@@ -115,6 +115,11 @@ the generator (`gpt-5-mini`), to reduce self-preference bias.
 | `hybrid-rewrite` | hybrid | on | off | off |
 | `hybrid-rewrite-hyde` | hybrid | on | on | off |
 
+> **Model change after these runs.** All results below were measured with `gpt-5-mini`, which
+> OpenAI later stopped serving. The app now generates with `gpt-5.4-mini`, and the evaluation has
+> not been re-run on it, so these numbers describe the earlier model. A re-run should also use a
+> judge other than `gpt-5.4-mini`, since judge and generator would otherwise be the same model.
+
 All experiments use 512-token chunks with 50-token overlap, `text-embedding-3-small`, `gpt-5-mini`
 with low reasoning effort, and the same answer validation. The relevance gate (`MIN_RELEVANCE`) is
 off in the experiments so that retrieval can be compared directly. Its threshold will be calibrated
