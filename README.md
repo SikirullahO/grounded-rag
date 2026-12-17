@@ -236,7 +236,7 @@ The methodology, dataset construction, metrics, limitations and results are in
 ## Costs and limits
 
 The defaults keep a public demo within a few dollars a month: a $0.50 daily and $5 monthly spend
-cap, 40 questions and 20 uploads per visitor per day, 10 documents of up to 5 MB each, and 10
+cap, 10 questions and 20 uploads per visitor per day, 10 documents of up to 5 MB each, and 10
 requests per minute. See [docs/deployment.md](docs/deployment.md#costs) for the cost breakdown.
 
 ## Limitations

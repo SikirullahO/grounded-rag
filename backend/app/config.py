@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     forwarded_ip_hops: int = 0
 
     rate_limit_per_minute: int = 10
-    daily_questions_per_guest: int = 40
+    daily_questions_per_guest: int = 10
     daily_uploads_per_guest: int = 20
     daily_budget_usd: float = 0.50
     monthly_budget_usd: float = 5.00

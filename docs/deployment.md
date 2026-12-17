@@ -115,7 +115,7 @@ Measured in the evaluation, with `gpt-5-mini`: **$0.0015–0.0017 per question**
 | Limit | Default |
 | --- | --- |
 | Global spend cap | $0.50/day and $5.00/month |
-| Questions per visitor | 40/day |
+| Questions per visitor | 10/day |
 | Uploads per visitor | 20/day, 10 documents kept, 5 MB each, 150 pages, 400 passages per document |
 | Request rate | 10/minute per visitor; 5 new sessions/hour per IP |
 

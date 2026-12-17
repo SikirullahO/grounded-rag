@@ -141,7 +141,7 @@ rather than claiming prevention.
 | --- | --- | --- |
 | Per-guest request rate (chat, upload) | 10 / minute | `guardrails/rate_limit.py` |
 | New guest sessions per IP | 5 / hour | `routes/session.py` |
-| Questions per guest per day | 40 | `usage.py` |
+| Questions per guest per day | 10 | `usage.py` |
 | Uploads per guest per day; documents per guest | 20; 10 | `routes/documents.py` |
 | **Global spend caps** (all model calls, recorded per call in `usage_events`) | $0.50/day, $5/month | `usage.py` |
 | Request timeout for chat | 90 s | `routes/chat.py` |
